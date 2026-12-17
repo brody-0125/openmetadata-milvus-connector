@@ -151,7 +151,7 @@ class Engine:
     def _run(self) -> Records:
         o = self.o
         self.entries = registry(o.registryPath)
-        self.catalog.init(o.service, register=False)
+        service_id = self.catalog.init(o.service, register=False)
         databases = self.databases()
         if o.includeAllDatabases and o.markDeletedTables:
             missing = self.journal.missing_databases(set(databases))
@@ -173,7 +173,7 @@ class Engine:
                 for db, seen in self.journal.aliases.items():
                     self.journal.aliases_confirmed(db, seen)
             Reconciler(
-                self.journal, self.catalog, self.reader, self._unstable, self.on_candidate
+                self.journal, self.catalog, self.reader, self._unstable, service_id, self.on_candidate
             ).apply(self.scopes, self.approved)
         if self.meter.open or self.meter.close_failures:
             self.outcome.fail(SourceError("CLOSE_FAILED"))

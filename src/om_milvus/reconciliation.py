@@ -23,6 +23,7 @@ class Reconciler:
     catalog: Catalog
     reader_for: Callable[[str], Reader]
     unstable: Callable[[], bool]
+    service_id: str
     on_candidate: Callable[[str, str], None] | None = None
 
     def _candidates(self, scopes: dict[str, set[str]]) -> Iterator[Metadata]:
@@ -58,6 +59,23 @@ class Reconciler:
         ):
             raise IncompleteMetadata("STALE_TARGET", "deletion")
 
+    def _deleted(self, target: Metadata) -> bool:
+        opts = self.journal.o
+        path = "/tables/" + quote(target["tid"], safe="")
+        row = self.catalog.request("GET", path + "?include=all&fields=extension")
+        if (
+            not row
+            or row.get("id") != target["tid"]
+            or row.get("fullyQualifiedName")
+            != fqn(opts.service, target["db"], "default", target["name"])
+            or type(row.get("deleted")) is not bool
+        ):
+            raise IncompleteMetadata("DELETE_READBACK", "deletion")
+        definition = previous(row, opts.instance, target["db"], target["name"], allow_deleted=True)
+        if definition["id"] != target["cid"] or digest(definition) != target["checksum"]:
+            raise IncompleteMetadata("DELETE_IDENTITY_MISMATCH", "deletion")
+        return bool(row["deleted"])
+
     def _hold(self, reason: str) -> None:
         self.journal.reset_absences()
         self.journal.report["deletion"]["reason"] = reason
@@ -69,6 +87,15 @@ class Reconciler:
         if not o.markDeletedTables:
             out["reason"] = "DISABLED"
             return
+        pending = journal.pending_delete(self.service_id)
+        if pending:
+            # Never replay an uncertain DELETE. Verify its outcome and start a fresh absence streak.
+            if self._deleted(pending):
+                journal.soft_deleted(pending)
+                out["recovered"] = 1
+                return self._hold("RECOVERED")
+            journal.clear_intent(pending)
+            return self._hold("DELETE_NOT_APPLIED")
         if (
             not journal.same
             or not o.visibilityKey
@@ -119,9 +146,9 @@ class Reconciler:
             if self.unstable():
                 return self._hold("UNSTABLE_READS")
             path = "/tables/" + quote(target["tid"], safe="")
+            journal.begin_delete(self.service_id, target)
             self.catalog.request("DELETE", path + "?hardDelete=false&recursive=false")
-            check = self.catalog.request("GET", path + "?include=all")
-            if not check or check.get("deleted") is not True or check.get("id") != target["tid"]:
+            if not self._deleted(target):
                 raise IncompleteMetadata("DELETE_READBACK", "deletion")
             journal.soft_deleted(target)
             out["deleted"] += 1

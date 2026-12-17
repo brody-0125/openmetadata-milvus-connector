@@ -325,10 +325,10 @@ def extension_ops(old, desired):
     ]
 
 
-def previous(old, instance, db, name):
+def previous(old, instance, db, name, *, allow_deleted: bool = False):
     if old is None:
         return {}
-    if old.get("deleted"):
+    if old.get("deleted") and not allow_deleted:
         raise CatalogError("SOFT_DELETED", "ownership")
     try:
         prev = json.loads(old["extension"][DEFINITION])

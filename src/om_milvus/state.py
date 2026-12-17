@@ -59,6 +59,10 @@ def _locked_database(path: str):
             CREATE TABLE IF NOT EXISTS alias (
               service TEXT, db TEXT, name TEXT, cid TEXT, PRIMARY KEY(service,db,name)
             );
+            CREATE TABLE IF NOT EXISTS pending_delete (
+              service TEXT PRIMARY KEY, service_id TEXT, binding TEXT, db TEXT, name TEXT,
+              cid TEXT, tid TEXT, checksum TEXT, run TEXT
+            );
             CREATE TABLE IF NOT EXISTS events (
               service TEXT, run TEXT, stamp TEXT, db TEXT, name TEXT, kind TEXT, payload TEXT
             );
@@ -245,6 +249,42 @@ class Journal:
                 yield dict(row)
             after = page[-1]["name"]
 
+    def begin_delete(self, service_id: str, asset: Metadata) -> None:
+        """Persist the approved identity before the catalog can observe the request."""
+        self.c.execute(
+            "INSERT INTO pending_delete VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                self.s,
+                service_id,
+                self.fingerprint,
+                asset["db"],
+                asset["name"],
+                asset["cid"],
+                asset["tid"],
+                asset["checksum"],
+                self.run,
+            ),
+        )
+        self.c.commit()
+
+    def pending_delete(self, service_id: str) -> Metadata | None:
+        item = self.c.execute("SELECT * FROM pending_delete WHERE service=?", (self.s,)).fetchone()
+        if item is None:
+            return None
+        row = self.row(item["db"], item["name"])
+        if (
+            item["service_id"] != service_id
+            or item["binding"] != self.fingerprint
+            or not row
+            or any(row[k] != item[k] for k in ("tid", "cid", "checksum"))
+        ):
+            raise StateError("PENDING_DELETE_MISMATCH", "deletion")
+        return dict(item)
+
+    def clear_intent(self, asset: Metadata) -> None:
+        self.c.execute("DELETE FROM pending_delete WHERE service=? AND tid=?", (self.s, asset["tid"]))
+        self.c.commit()
+
     def soft_deleted(self, asset: Metadata) -> None:
         self.c.execute(
             "DELETE FROM asset WHERE service=? AND db=? AND name=? AND tid=?",
@@ -255,6 +295,7 @@ class Journal:
             (self.s, asset["db"], asset["name"], asset["cid"]),
         )
         self.event(asset["db"], asset["name"], "SOFT_DELETED", collectionId=asset["cid"])
+        self.clear_intent(asset)
 
     def finish(self, status: str) -> None:
         if status != "SUCCESS":
