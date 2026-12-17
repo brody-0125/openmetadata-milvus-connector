@@ -184,7 +184,17 @@ class MemoryCatalog:
         self.edges = []
         self.before = lambda method, path, data: None
         self.after = lambda method, path, result: None
-        self.add("services/databaseServices", "samples", serviceType="CustomDatabase")
+        self.add(
+            "services/databaseServices",
+            "samples",
+            serviceType="CustomDatabase",
+            connection={
+                "config": {
+                    "type": "CustomDatabase",
+                    "sourcePythonClass": "om_milvus.source.MilvusSource",
+                }
+            },
+        )
         self.add("metadata/types", "string", id="str-id")
         for entity, properties in PROPERTIES.items():
             self.add(

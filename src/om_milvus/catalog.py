@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .config import service_name
-from .contracts import CatalogTransport, Create, Metadata, Records
+from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records
 from .errors import CatalogError, IncompleteMetadata, Problem
 from .errors import http_error as http_error
 from .model import compact, summary
@@ -72,34 +72,69 @@ class Catalog:
         query = "?fields=" + fields if fields else ""
         return self.request("GET", f"/{kind}/name/{quote(key, safe='')}{query}", missing=True)
 
-    def init(self, service: str, *, register: bool = True) -> str:
-        """Explicit, idempotent, never repurpose a property with a different type."""
-        service_name(service)
-        string = self.get("metadata/types", "string")
+    def _service(self, service: str) -> str | None:
+        key = quote(fqn(service), safe="")
+        row = self.request(
+            "GET", f"/services/databaseServices/name/{key}?fields=connection&include=all", missing=True
+        )
+        if row is None:
+            return None
+        if (
+            row.get("serviceType") != "CustomDatabase"
+            or row.get("deleted")
+            or row.get("name") != service
+            or not row.get("id")
+        ):
+            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        connection = row.get("connection")
+        cfg = connection.get("config") if isinstance(connection, dict) else None
+        if (
+            not isinstance(cfg, dict)
+            or cfg.get("type") != "CustomDatabase"
+            or cfg.get("sourcePythonClass") != SOURCE_CLASS
+        ):
+            raise CatalogError("SERVICE_OWNERSHIP_UNVERIFIED", "bootstrap")
+        return str(row["id"])
+
+    def _missing_properties(self, string_id: str) -> list[tuple[str, Metadata]]:
+        missing = []
         for entity, properties in PROPERTIES.items():
             obj = self.get("metadata/types", entity, "customProperties")
-            if not obj or not string:
+            if not obj or not obj.get("id"):
                 raise CatalogError("MISSING_CATALOG_TYPE", "bootstrap")
+            known = obj.get("customProperties") or []
             for key, desc in properties.items():
-                existing = next((p for p in obj.get("customProperties", []) if p["name"] == key), None)
-                if existing is None and register:
-                    self.request(
-                        "PUT",
-                        "/metadata/types/" + obj["id"],
-                        {
-                            "name": key,
-                            "description": desc,
-                            "propertyType": {"id": string["id"], "type": "type"},
-                        },
+                existing = [p for p in known if p.get("name") == key]
+                if not existing:
+                    missing.append(
+                        (
+                            obj["id"],
+                            {
+                                "name": key,
+                                "description": desc,
+                                "propertyType": {"id": string_id, "type": "type"},
+                            },
+                        )
                     )
-                    reread = self.get("metadata/types", entity, "customProperties")
-                    existing = next(
-                        (p for p in reread.get("customProperties", []) if p["name"] == key), None
-                    )
-                if not existing or str(existing["propertyType"]["id"]) != str(string["id"]):
+                elif (
+                    len(existing) != 1 or (existing[0].get("propertyType") or {}).get("id") != string_id
+                ):
                     raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
-        obj = self.get("services/databaseServices", fqn(service))
-        if not obj and register:
+        return missing
+
+    def init(self, service: str, *, register: bool = True) -> str:
+        """Preflight ownership and all shared definitions before any mutation."""
+        service_name(service)
+        owner = self._service(service)
+        if owner is None and not register:
+            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        string = self.get("metadata/types", "string")
+        if not string or not string.get("id"):
+            raise CatalogError("MISSING_CATALOG_TYPE", "bootstrap")
+        missing = self._missing_properties(string["id"])
+        if missing and not register:
+            raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
+        if owner is None:
             self.request(
                 "POST",
                 "/services/databaseServices",
@@ -107,17 +142,18 @@ class Catalog:
                     "name": service,
                     "serviceType": "CustomDatabase",
                     "connection": {
-                        "config": {
-                            "type": "CustomDatabase",
-                            "sourcePythonClass": "om_milvus.source.MilvusSource",
-                        }
+                        "config": {"type": "CustomDatabase", "sourcePythonClass": SOURCE_CLASS}
                     },
                 },
             )
-            obj = self.get("services/databaseServices", fqn(service))
-        if not obj or obj["serviceType"] != "CustomDatabase" or obj.get("deleted"):
-            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
-        return obj["id"]
+            owner = self._service(service)
+            if owner is None:
+                raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        for entity_id, prop in missing:
+            self.request("PUT", "/metadata/types/" + entity_id, prop)
+        if missing and self._missing_properties(string["id"]):
+            raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
+        return owner
 
     def create(self, record: Create):
         self.request("POST", "/" + record.kind, record.data)

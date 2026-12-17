@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypeAlias, get_args
 
 Metadata: TypeAlias = dict[str, Any]
+SOURCE_CLASS = "om_milvus.source.MilvusSource"
 
 
 class CatalogTransport(Protocol):
