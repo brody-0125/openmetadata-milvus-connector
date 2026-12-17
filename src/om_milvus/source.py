@@ -75,6 +75,12 @@ def workflow_options(config_dict) -> Options:
     connection = _mapping(_mapping(cfg.get("serviceConnection")).get("config"))
     options = dict(_mapping(connection.get("connectionOptions")))
     run = _mapping(_mapping(cfg.get("sourceConfig")).get("config"))
+    if not as_bool(run.get("includeTables", True)):
+        raise ConfigurationError("MILVUS_REQUIRES_INCLUDE_TABLES")
+    if not as_bool(run.get("includeCustomProperties", False)):
+        raise ConfigurationError("MILVUS_REQUIRES_INCLUDE_CUSTOM_PROPERTIES")
+    if not as_bool(run.get("includeTags", True)):
+        options["enableAutomaticVectorTags"] = False
     for key in ("databaseFilterPattern", "schemaFilterPattern", "tableFilterPattern"):
         # The generated SDK model serializes an omitted side as null.
         for location in (run, connection):

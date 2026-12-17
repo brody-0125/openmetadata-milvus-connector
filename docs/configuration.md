@@ -69,6 +69,17 @@ An explicitly disabled optional scope can preserve earlier catalog values for un
 
 ## OpenMetadata workflow
 
+Set `includeTables: true` and `includeCustomProperties: true` in the DatabaseMetadata pipeline.
+Both are required for collection identity, schema publication and readback. The generated ingestion
+models default custom properties to false. Update existing workflows before upgrading. The source
+rejects missing custom property consent and disabled required scopes before source or catalog I/O.
+`includeTags: false` suppresses automatic vector tags on create and update without removing existing labels.
+
+Bootstrap is separate from managed workflow setup. The CLI registers a CustomDatabase service with
+the source class alone. Configure the connection options separately in the worker or managed service.
+Both bootstrap and ingestion must be able to read the expected source class on the service.
+A masked or conflicting binding blocks writes.
+
 1. Use a worker with the matching OpenMetadata ingestion SDK and this connector. The tested ingestion package version is 2.0.5.1. Keep the platform's dependency constraints in effect.
 2. Run CLI `init` once for the same service, with permission to register custom properties on the database and table entity types and create the service. Existing incompatible types block registration. Grant the runtime account read access to those types and service plus the catalog read/write access needed for its scope.
 3. Edit a local copy of [workflow.yaml](../examples/workflow.yaml). The SDK `hostPort` ends at `/api`. Keep `connectionOptions` values as strings. Set each filter once, preferably under `sourceConfig.config`. The CLI reads the same options in native YAML types.

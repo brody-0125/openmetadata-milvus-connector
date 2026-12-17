@@ -50,6 +50,7 @@ class SDKTests(unittest.TestCase):
         settings = DatabaseServiceMetadataPipeline.model_validate(
             {
                 "type": "DatabaseMetadata",
+                "includeCustomProperties": True,
                 "markDeletedTables": False,
                 "markDeletedSchemas": False,
                 "markDeletedDatabases": False,
