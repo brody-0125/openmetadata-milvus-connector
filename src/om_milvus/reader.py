@@ -14,6 +14,7 @@ from .config import Options
 from .contracts import ALLOWED_READS, ClientFactory, MilvusClientHandle, ReadAction
 from .errors import SourceError, source_error
 from .retry import read_with_retry
+from .rpc import observe_attempts
 
 T = TypeVar("T")
 
@@ -61,6 +62,13 @@ class Meter:
         self.open = 0
         self.close_failures = 0
         self.consistency_retries = 0
+        self.sdk_retries = 0
+        self.unobserved = 0
+
+    def observe(self, retries: int, reliable: bool) -> None:
+        with self.lock:
+            self.sdk_retries += retries
+            self.unobserved += int(not reliable)
 
     def execute(self, o: Options, action: str, invoke: Callable[[], T]) -> T:
         def attempt() -> T:
@@ -93,9 +101,12 @@ class Reader:
         if action not in ALLOWED_READS:
             raise SourceError("FORBIDDEN_OPERATION", "source")
 
-        def invoke():
-            fn = getattr(self._client, action)
-            return fn(**kw, timeout=self.o.timeout, retry_times=0)
+        client = self._client
+
+        def invoke() -> Any:
+            fn = getattr(client, action)
+            with observe_attempts(client, fn, self.meter.observe):
+                return fn(**kw, timeout=self.o.timeout, retry_times=0)
 
         return self.meter.execute(self.o, action, invoke)
 

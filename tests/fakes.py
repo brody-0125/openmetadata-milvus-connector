@@ -110,6 +110,8 @@ class Directory:
 
 
 class Connection:
+    single_attempt_reads = True
+
     def __init__(self, source, db):
         self.source = source
         self.db = db

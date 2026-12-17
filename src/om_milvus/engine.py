@@ -138,6 +138,8 @@ class Engine:
     def _unstable(self) -> bool:
         return bool(
             self.meter.retries
+            or self.meter.sdk_retries
+            or self.meter.unobserved
             or self.meter.consistency_retries
             or self.meter.close_failures
             or self.catalog.retries

@@ -186,6 +186,7 @@ class Options:
             "secure": uri.startswith("https://"),
             "timeout": self.timeout,
             "dedicated": True,
+            "grpc_options": {"grpc.enable_retries": 0},
         }
         if self.authType == "token":
             params["token"] = os.getenv("MILVUS_TOKEN")
