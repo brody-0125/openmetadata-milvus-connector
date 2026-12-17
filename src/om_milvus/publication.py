@@ -180,11 +180,17 @@ class Publisher:
                 self._failed(name, exc)
 
     def records(self, selected: list[str]) -> Records:
-        with self.connections, ExitStack() as workers:
+        with self.connections, ExitStack() as sessions, ExitStack() as workers:
             pool = (
                 None
                 if self.workflow
-                else workers.enter_context(ThreadPoolExecutor(max_workers=self.workers))
+                else workers.enter_context(
+                    ThreadPoolExecutor(
+                        max_workers=self.workers,
+                        initializer=self.catalog.bind_worker,
+                        initargs=(sessions,),
+                    )
+                )
             )
             for start in range(0, len(selected), self.workers):
                 yield from self._batch(selected[start : start + self.workers], pool, confirm=False)

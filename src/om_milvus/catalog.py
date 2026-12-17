@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from contextlib import ExitStack
 from typing import Any
 from urllib.parse import quote
 
@@ -70,6 +71,10 @@ class Catalog:
         if method == "GET":
             return read_with_retry(send, self.attempts, retried)
         return send()
+
+    def bind_worker(self, cleanup: ExitStack) -> None:
+        if isinstance(self.transport, HTTP):
+            self.transport.bind_worker(cleanup)
 
     def get(self, kind: str, key: str, fields: str = "") -> Metadata | None:
         query = "?fields=" + fields if fields else ""

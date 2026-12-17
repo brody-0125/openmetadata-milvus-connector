@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import ExitStack
 from typing import Any
 
 import requests
@@ -49,6 +50,15 @@ class HTTP:
         self.sessions = []
         self.lock = threading.Lock()
 
+    def bind_worker(self, cleanup: ExitStack) -> None:
+        """Bind sessions created by this thread to its pool's lifetime."""
+        self.local.cleanup = cleanup
+
+    def _retire(self, session: requests.Session) -> None:
+        with self.lock:
+            self.sessions.remove(session)
+        session.close()
+
     def request(self, method: str, path: str, data: Any = None) -> Metadata:
         if not path.startswith("/") or path.startswith("//"):
             raise CatalogError("INVALID_PATH")
@@ -57,6 +67,8 @@ class HTTP:
             s.headers.update({"Authorization": "Bearer " + self.jwt})
             with self.lock:
                 self.sessions.append(s)
+                if hasattr(self.local, "cleanup"):
+                    self.local.cleanup.callback(self._retire, s)
         headers = {"Content-Type": "application/json-patch+json"} if method == "PATCH" else {}
         try:
             resp = self.local.s.request(
