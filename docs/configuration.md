@@ -31,8 +31,8 @@ Run from the same working directory each time or use an absolute state path. Set
 | `statePath` | required | Persistent local SQLite path per writer. The parent directory must allow a lock file. |
 | `secure` | true | Require HTTPS. Setting false permits HTTP. HTTPS connections still use TLS. |
 | `authType` | token | `token` uses `MILVUS_TOKEN`. `password` uses `MILVUS_USER` and `MILVUS_PASSWORD`. `none` passes no credentials. |
-| `serverName`, `caPemPath` | unset | Optional TLS server name and trusted CA path. |
-| `clientPemPath`, `clientKeyPath` | unset | Set both for mutual TLS on the Milvus connection. |
+| `serverName`, `caPemPath` | unset | HTTPS uses system trust by default. Supply a CA PEM for private trust, passed as PyMilvus `server_pem_path` in one-way TLS. Use the certificate's DNS name for the optional server name. |
+| `clientPemPath`, `clientKeyPath` | unset | Mutual TLS requires both client files and `caPemPath`. The SDK receives the three mTLS arguments together. Mount PEMs read-only in the worker and keep their contents out of YAML and logs. |
 | `databaseName` | default | Initial database, also needed when all databases are requested. |
 | `includeAllDatabases` | false | List databases and create clients bound to individual databases. |
 | `databaseFilterPattern`, `schemaFilterPattern`, `tableFilterPattern` | unset | Each accepts `includes` and `excludes` lists of Python regexes. Excludes win. The only schema name is `default`. |

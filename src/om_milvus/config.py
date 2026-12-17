@@ -153,7 +153,7 @@ class Options:
             o.uri
         ).scheme != "https":
             raise ConfigurationError("TLS_SETTINGS_REQUIRE_HTTPS")
-        if bool(o.clientPemPath) != bool(o.clientKeyPath):
+        if bool(o.clientPemPath) != bool(o.clientKeyPath) or (o.clientPemPath and not o.caPemPath):
             raise ConfigurationError("INCOMPLETE_MTLS")
         if o.authType not in ("token", "password", "none"):
             raise ConfigurationError("INVALID_AUTH_TYPE")
@@ -198,7 +198,8 @@ class Options:
                 raise ConfigurationError("MISSING_USER_PASSWORD")
         for key, value in {
             "server_name": self.serverName,
-            "ca_pem_path": self.caPemPath,
+            # PyMilvus uses a different trust-root argument for one-way TLS.
+            ("ca_pem_path" if self.clientPemPath else "server_pem_path"): self.caPemPath,
             "client_pem_path": self.clientPemPath,
             "client_key_path": self.clientKeyPath,
         }.items():
