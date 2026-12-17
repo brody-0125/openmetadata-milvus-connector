@@ -85,6 +85,40 @@ _PRESERVE = (
 )
 
 
+def _references(items: list[Metadata]) -> set[tuple[str, str]]:
+    """Ignore server enrichment and list order while retaining stable identities."""
+    result: set[tuple[str, str]] = set()
+    for item in items:
+        for key in ("tagFQN", "id", "fullyQualifiedName", "name"):
+            if item.get(key):
+                result.add((key, str(item[key])))
+                break
+        else:
+            raise IncompleteMetadata("ANNOTATION_READBACK", "catalog")
+    return result
+
+
+def annotations_preserved(actual: Metadata, expected: Metadata) -> bool:
+    for key in ("description", "displayName"):
+        if expected.get(key) and expected[key] != actual.get(key):
+            return False
+    for key in ("tags", "owners", "glossaryTerms", "customMetrics"):
+        if expected.get(key) and not _references(expected[key]).issubset(
+            _references(actual.get(key) or [])
+        ):
+            return False
+    if any(
+        (actual.get("extension") or {}).get(k) != v
+        for k, v in (expected.get("extension") or {}).items()
+    ):
+        return False
+    # Structural equality, including sibling order, is checked before this comparison.
+    return all(
+        annotations_preserved(a, e)
+        for a, e in zip(actual.get("children") or [], expected.get("children") or [], strict=True)
+    )
+
+
 def _curated(column: Metadata, original: Metadata) -> bool:
     """An ingested description alone is not evidence of a manual edit."""
     manual = column.get("description")

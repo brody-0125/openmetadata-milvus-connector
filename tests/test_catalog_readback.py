@@ -1,0 +1,76 @@
+from types import SimpleNamespace
+
+import pytest
+
+from om_milvus.catalog import Catalog
+from om_milvus.engine import Engine
+from om_milvus.state import exclusive
+from om_milvus.transport import decode_response
+
+from .fakes import dense, field
+
+
+@pytest.mark.parametrize(
+    "lost", ["description", "tags", "owners", "displayName", "extension", "table_tags", None]
+)
+def test_preserved_annotations_checked_before_checkpoint(options, api, directory, raw, lost):
+    raw["fields"].append(
+        field("tiles", 301, 22, element_type=201, struct_fields=[dense("patch", 302, 64)])
+    )
+    first = Engine(options, Catalog(api), factory=directory.factory).run()
+    assert first["status"] == "SUCCESS"
+    api.table()["tags"] = [{"tagFQN": "Manual.Table"}]
+    current = api.table()["columns"][-1]["children"][0]
+    current.update(
+        description="Curated",
+        displayName="Reviewed",
+        owners=[{"id": "user"}],
+        extension={"reviewed": True},
+        tags=[{"tagFQN": "Manual.A"}, {"tagFQN": "Manual.B"}],
+    )
+    raw["fields"].append(field("added", 303, 5))
+
+    def after(method, path, result):
+        if method == "PATCH" and path.startswith("/tables/"):
+            saved = api.table()["columns"][-2]["children"][0]
+            assert saved["description"] == "Curated"
+            saved["tags"].reverse()
+            saved["tags"][0]["href"] = "server-generated"
+            saved["owners"][0]["name"] = "Enriched"
+            if lost == "table_tags":
+                api.table().pop("tags")
+            elif lost:
+                saved.pop(lost)
+
+    api.after = after
+    report = Engine(options, Catalog(api), factory=directory.factory).run()
+    with exclusive(options.statePath) as conn:
+        checkpoint = conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()[0]
+    if lost is None:
+        assert report["status"] == "SUCCESS" and checkpoint == report["runId"]
+    else:
+        assert report["status"] == "PARTIAL" and report["issues"][0]["code"] == "TABLE_READBACK"
+        assert checkpoint == first["runId"] and not report["deletion"]["deleted"]
+
+
+@pytest.mark.parametrize("kind", ["tables", "databaseSchemas", "databases"])
+@pytest.mark.parametrize("fault", ["no_body", "no_id", "wrong_name"])
+def test_malformed_get_cannot_trigger_creation(options, api, directory, kind, fault):
+    assert Engine(options, Catalog(api), factory=directory.factory).run()["status"] == "SUCCESS"
+    api.calls.clear()
+
+    def damage(method, path, result):
+        if method == "GET" and path.startswith(f"/{kind}/name/"):
+            if fault == "no_body":
+                result.clear()
+                result.update(decode_response(SimpleNamespace(status_code=204, content=b"")))
+            if fault == "no_id":
+                del result["id"]
+            if fault == "wrong_name":
+                result["fullyQualifiedName"] = "unrelated"
+
+    api.after = damage
+    report = Engine(options, Catalog(api), factory=directory.factory).run()
+    assert report["status"] != "SUCCESS"
+    assert report["issues"][0]["code"] in {"BAD_RESPONSE", "INVALID_ENTITY"}
+    assert not api.writes

@@ -13,7 +13,7 @@ from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records
 from .errors import CatalogError, IncompleteMetadata, Problem
 from .errors import http_error as http_error
 from .model import compact, summary
-from .projection import column, columns_equal, merge_columns
+from .projection import annotations_preserved, column, columns_equal, merge_columns
 from .retry import read_with_retry
 from .transport import HTTP as HTTP
 
@@ -54,7 +54,10 @@ class Catalog:
             with self.lock:
                 self.calls += 1
             try:
-                return self.transport.request(method, path, data)
+                response = self.transport.request(method, path, data)
+                if method == "GET" and (not isinstance(response, dict) or not response):
+                    raise CatalogError("BAD_RESPONSE", "lookup")
+                return response
             except Problem as ex:
                 if missing and ex.code == "HTTP_404":
                     return None
@@ -70,7 +73,18 @@ class Catalog:
 
     def get(self, kind: str, key: str, fields: str = "") -> Metadata | None:
         query = "?fields=" + fields if fields else ""
-        return self.request("GET", f"/{kind}/name/{quote(key, safe='')}{query}", missing=True)
+        row = self.request("GET", f"/{kind}/name/{quote(key, safe='')}{query}", missing=True)
+        if row is not None and (
+            not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("deleted")
+            or (
+                kind in {"databases", "databaseSchemas", "tables", "pipelines"}
+                and row.get("fullyQualifiedName") != key
+            )
+        ):
+            raise CatalogError("INVALID_ENTITY", "lookup")
+        return row
 
     def _service(self, service: str) -> str | None:
         key = quote(fqn(service), safe="")
@@ -166,8 +180,23 @@ class Catalog:
 
     def read(self, table: str) -> Metadata | None:
         # Explicitly detect a soft-deleted name before a sink could restore it through upsert.
-        path = "/tables/name/" + quote(table, safe="") + "?fields=extension,tags&include=all"
-        return self.request("GET", path, missing=True)
+        path = "/tables/name/" + quote(table, safe="") + "?fields=extension,tags,owners&include=all"
+        row = self.request("GET", path, missing=True)
+        if row is not None and (
+            not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("fullyQualifiedName") != table
+            or (
+                not row.get("deleted")
+                and (
+                    not isinstance(row.get("columns"), list)
+                    or (not row["columns"] and DEFINITION in (row.get("extension") or {}))
+                    or row.get("version") is None
+                )
+            )
+        ):
+            raise CatalogError("INVALID_ENTITY", "lookup")
+        return row
 
     def parents(self, service: str, db: str, properties: Metadata | None) -> Records:
         key = fqn(service, db)
@@ -204,7 +233,9 @@ class Catalog:
         table = fqn(service, definition["database"], "default", definition["collection"])
         ext = {DEFINITION: compact(definition), VECTORS: summary(definition)}
         cols = [column(f) for f in definition["fields"]]
-        if not old:
+        expected = cols
+        preserved: Metadata = {}
+        if old is None:
             doc = {
                 "databaseSchema": fqn(service, definition["database"], "default"),
                 "name": definition["collection"],
@@ -222,6 +253,10 @@ class Catalog:
                 old, definition["instance"], definition["database"], definition["collection"]
             )
             merged = merge_columns(old["columns"], cols, before["fields"], definition["fields"])
+            expected = merged
+            preserved = {**old, "extension": {**(old.get("extension") or {}), **ext}}
+            if tags is not None:
+                preserved["tags"] = tags
             if not columns_equal(old["columns"], merged, descriptions=True):
                 changes.append({"op": "replace", "path": "/columns", "value": merged})
             if tags is not None and tag_names(tags) != tag_names(old.get("tags", [])):
@@ -233,7 +268,11 @@ class Catalog:
         if (
             not actual
             or actual.get("deleted")
-            or not columns_equal(actual["columns"], cols)
+            or not columns_equal(actual["columns"], expected)
+            or not annotations_preserved(actual, preserved)
+            or not all(
+                annotations_preserved(a, e) for a, e in zip(actual["columns"], expected, strict=True)
+            )
             or any((actual.get("extension") or {}).get(k) != v for k, v in ext.items())
             or (old and old["id"] != actual["id"])
             or (tags is not None and tag_names(actual.get("tags", [])) != tag_names(tags))
@@ -287,7 +326,7 @@ def extension_ops(old, desired):
 
 
 def previous(old, instance, db, name):
-    if not old:
+    if old is None:
         return {}
     if old.get("deleted"):
         raise CatalogError("SOFT_DELETED", "ownership")
