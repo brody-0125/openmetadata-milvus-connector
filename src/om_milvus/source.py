@@ -9,10 +9,11 @@ from metadata.generated.schema.api.data.createDatabase import CreateDatabaseRequ
 from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
 from metadata.generated.schema.type.filterPattern import FilterPattern
-from metadata.ingestion.api.models import Either
+from metadata.ingestion.api.models import Either, StackTraceError
 from metadata.ingestion.api.step import WorkflowFatalError
 from metadata.ingestion.api.steps import Source
 from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
+from metadata.utils.logger import ingestion_logger
 
 from .catalog import Catalog
 from .config import Options, as_bool
@@ -156,6 +157,29 @@ class MilvusSource(Source):
     def test_connection(self):
         return self._engine().check()
 
+    def _diagnostics(self, report: Metadata):
+        for warning in report["warningDetails"]:
+            self.status.warning(warning["fqn"], f"{warning['stage']}/{warning['code']}")
+        omitted = report["warnings"] - len(report["warningDetails"])
+        if omitted:
+            self.status.warning(report["service"], f"Additional warnings: {omitted}")
+        for issue in report["issues"]:
+            key = issue.get("fqn", report["service"])
+            codes = issue["code"]
+            reason = ", ".join(codes) if isinstance(codes, list) else codes
+            yield Either(
+                left=StackTraceError(
+                    name=key, error=f"{key} [{issue['stage']}] {reason}", stackTrace=None
+                )
+            )
+        omitted = report["issueCount"] - len(report["issues"])
+        if omitted:
+            yield Either(
+                left=StackTraceError(
+                    name=report["service"], error=f"Additional failures: {omitted}", stackTrace=None
+                )
+            )
+
     def _iter(self):
         stream = self._engine().stream()
         try:
@@ -174,6 +198,13 @@ class MilvusSource(Source):
                 yield Either(right=request)
         finally:
             stream.close()
+        yield from self._diagnostics(self.last_report)
+        ingestion_logger().debug(
+            "Milvus run %s finished with %d issues and %d warnings",
+            self.last_report["runId"],
+            self.last_report["issueCount"],
+            self.last_report["warnings"],
+        )
         if self.last_report["status"] != "SUCCESS":
             code = next(iter(self.last_report["issues"]), {}).get("code", "PARTIAL")
             raise WorkflowFatalError(f"Milvus ingestion incomplete ({code})")

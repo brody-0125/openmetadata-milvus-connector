@@ -141,7 +141,7 @@ class Publisher:
             ):
                 raise IncompleteMetadata("ALIAS_OWNER_UNVERIFIED", "aliases")
         for code in b.warnings:
-            self.report.warn(code)
+            self.report.warn(code, self.db, name)
         if b.partial:
             return False
         self.journal.verify_identity(self.db, name, b.data["id"], item.old)

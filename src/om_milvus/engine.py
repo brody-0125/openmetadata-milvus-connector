@@ -116,7 +116,7 @@ class Engine:
                 properties = props(client.call("describe_database", db_name=db))
             except Problem as exc:
                 self._properties_failed = True
-                self.outcome.warn("DATABASE_PROPERTIES_" + exc.code)
+                self.outcome.warn("DATABASE_PROPERTIES_" + exc.code, db, stage="describe_database")
                 properties = None
         parents = self.catalog.parents(self.o.service, db, properties)
         if self.workflow:
