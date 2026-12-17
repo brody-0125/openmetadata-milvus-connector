@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -219,22 +220,30 @@ class Journal:
             self.event(db, a, "ALIAS_REMOVED", previous=old[a])
             self.c.execute("DELETE FROM alias WHERE service=? AND db=? AND name=?", (self.s, db, a))
 
-    def absences(self, db: str) -> list[Metadata]:
-        rows = self.c.execute(
-            "SELECT * FROM asset WHERE service=? AND db=? AND run<>?", (self.s, db, self.run)
-        ).fetchall()
-        candidates = []
-        for row in rows:
-            if (db, row["name"]) in self.moved:
-                continue
-            count = row["missing"] + 1
-            self.c.execute(
-                "UPDATE asset SET missing=? WHERE service=? AND db=? AND name=?",
-                (count, self.s, db, row["name"]),
+    def advance_absences(self, db: str) -> None:
+        # Reconciliation has already excluded moved or filtered inventories.
+        self.c.execute(
+            "UPDATE asset SET missing=missing+1 WHERE service=? AND db=? AND run<>?",
+            (self.s, db, self.run),
+        )
+
+    def candidates(self, db: str) -> Iterator[Metadata]:
+        """Use a stable key even when confirmed rows disappear between pages."""
+        after = ""
+        while True:
+            page = list(
+                self.c.execute(
+                    """SELECT db,name,cid,tid,checksum FROM asset
+                   WHERE service=? AND db=? AND name>? AND run<>? AND missing>=?
+                   ORDER BY name LIMIT 128""",
+                    (self.s, db, after, self.run, self.o.missingSuccessfulRuns),
+                )
             )
-            if count >= self.o.missingSuccessfulRuns:
-                candidates.append(dict(row))
-        return candidates
+            if not page:
+                return
+            for row in page:
+                yield dict(row)
+            after = page[-1]["name"]
 
     def soft_deleted(self, asset: Metadata) -> None:
         self.c.execute(

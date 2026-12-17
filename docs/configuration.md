@@ -88,6 +88,13 @@ A masked or conflicting binding blocks writes.
 
 The CLI owns HTTP sessions. In SDK mode the workflow owns its authenticated catalog client and the sink. SDK initialization and sink behavior have separate transport and timeout policies. The adapter uses the 2.0.5.1 client's version-specific `_request` method for per-call timeouts, raw status handling and a zero SDK retry budget on connector requests. Run the SDK tests when changing ingestion versions.
 
+## Resource limits
+
+The CLI reads at most 1 MiB of YAML. Registry input is limited to 4 MiB of UTF-8 JSON, 10,000 table keys
+and 10,000 declarations in total. Oversized inputs fail before ingestion. Search returns at most
+1,000 matches by default. Use `--limit` (1 to 10,000) and continue with `--offset` equal to
+`nextOffset` until that field is null. Keep the catalog stable while paging.
+
 ## Guarded soft deletion
 
 The default `markDeletedTables: false` disables reconciliation. Deletion is limited to the standalone CLI, catalog tables and the exact UUID set approved for the current invocation.
@@ -95,6 +102,8 @@ The default `markDeletedTables: false` disables reconciliation. Deletion is limi
 - Set `visibilityKey` to a stable, non-secret version of the read principal and its scope. Change it whenever privileges change. The connector cannot detect every silent permission change.
 - Use an unfiltered, complete view, a fixed `statePath`, `verifyCollectionIdentity: true`, `missingSuccessfulRuns` of at least 2 and an explicit positive `maxDeletesPerRun` (default 0). A changed scope starts a new observation history.
 - Run without approvals first. Review `deletion.tables`, verify the corresponding UUIDs in OpenMetadata and investigate any loss of visibility. Incomplete scans, empty databases, lost database visibility, retries or a rename candidate hold deletion.
+- The report shows the exact candidate count and up to 100 names, bounded further by a positive cap. When `deletion.truncated` is true, use `sync --candidate-report review.jsonl` without approvals to export every eligible FQN and ID. Use a fresh filename and only trust the file after a successful run. The review run never authorizes a deletion.
+- A dedicated synchronous PyMilvus handler observes repeated stub calls and disables channel-level retries. `sourceRetries` includes `sdkRetries`. Missing RPC evidence (`unobservedReads`) or a retry resets the absence streak, including during final verification.
 - Pass one `--approve-table-id` per reviewed catalog UUID after `sync`. A missing, extra or over-limit set authorizes no deletion. The connector re-lists the scope, checks individual source absence, verifies the catalog ID and definition digest, requests a non-recursive soft delete, then reads the deleted entity back.
 
 No cross-system transaction exists. Stop competing writers during maintenance. A failure during a batch can leave earlier, already verified soft deletes in place. Inspect the report, the catalog and the journal before resuming. The connector never deletes a Milvus object or hard-deletes a catalog entity.

@@ -12,14 +12,26 @@ from .contracts import Bundle, Metadata
 from .errors import CatalogError, ConfigurationError, IncompleteMetadata
 from .model import compact, plain_text, safe_atom, vectors
 
+REGISTRY_BYTES = 4 * 1024 * 1024
+REGISTRY_ITEMS = 10_000
+
 
 def registry(path: str) -> dict[str, list[Metadata]]:
     if not path:
         return {}
     try:
-        data = json.loads(Path(path).read_text("utf-8"))
+        with Path(path).open("rb") as handle:
+            raw = handle.read(REGISTRY_BYTES + 1)
+        if len(raw) > REGISTRY_BYTES:
+            raise ConfigurationError("REGISTRY_LIMIT")
+        data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError
+        if (
+            len(data) > REGISTRY_ITEMS
+            or sum(len(items) for items in data.values() if isinstance(items, list)) > REGISTRY_ITEMS
+        ):
+            raise ConfigurationError("REGISTRY_LIMIT")
         for key, items in data.items():
             if not isinstance(key, str) or not isinstance(items, list):
                 raise ValueError
@@ -57,7 +69,7 @@ def registry(path: str) -> dict[str, list[Metadata]]:
                 if "pipeline" in r and "upstream" not in r:
                     raise ValueError
         return data
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         raise ConfigurationError("INVALID_REGISTRY") from None
 
 

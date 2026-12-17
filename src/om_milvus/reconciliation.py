@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -23,6 +23,11 @@ class Reconciler:
     catalog: Catalog
     reader_for: Callable[[str], Reader]
     unstable: Callable[[], bool]
+    on_candidate: Callable[[str, str], None] | None = None
+
+    def _candidates(self, scopes: dict[str, set[str]]) -> Iterator[Metadata]:
+        for db in scopes:
+            yield from self.journal.candidates(db)
 
     def _confirm_scope(self, scopes: dict[str, set[str]]) -> None:
         options = self.journal.o
@@ -79,27 +84,38 @@ class Reconciler:
         self._confirm_scope(scopes)
         if self.unstable():
             return self._hold("UNSTABLE_READS")
-        candidates = [target for db in scopes for target in journal.absences(db)]
-        out.update(
-            candidates=len(candidates),
-            tables=[fqn(o.service, t["db"], "default", t["name"]) for t in candidates],
-        )
-        if not candidates:
+        for db in scopes:
+            journal.advance_absences(db)
+        remaining = set(approved)
+        exact = bool(approved)
+        count = 0
+        preview: list[str] = []
+        preview_limit = min(o.maxDeletesPerRun or 100, 100)
+        for target in self._candidates(scopes):
+            count += 1
+            if target["tid"] not in remaining:
+                exact = False
+            else:
+                remaining.remove(target["tid"])
+            if self.on_candidate or count <= preview_limit:
+                key = fqn(o.service, target["db"], "default", target["name"])
+                if count <= preview_limit:
+                    preview.append(key)
+                if self.on_candidate:
+                    self.on_candidate(key, target["tid"])
+        out.update(candidates=count, tables=preview, truncated=count > len(preview))
+        if count == 0:
             out["reason"] = "NO_ELIGIBLE_TABLES"
             return
-        if not o.maxDeletesPerRun or len(candidates) > o.maxDeletesPerRun:
+        if not o.maxDeletesPerRun or count > o.maxDeletesPerRun:
             out["reason"] = "LIMIT"
             return
-        if (
-            not approved
-            or approved != {t["tid"] for t in candidates}
-            or len(approved) != len(candidates)
-        ):
+        if not exact or remaining:
             out["reason"] = "APPROVAL_REQUIRED"
             return
-        for target in candidates:
+        for target in self._candidates(scopes):
             self._preflight(target)
-        for target in candidates:
+        for target in self._candidates(scopes):
             if self.unstable():
                 return self._hold("UNSTABLE_READS")
             path = "/tables/" + quote(target["tid"], safe="")

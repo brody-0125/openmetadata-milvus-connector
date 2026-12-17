@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .catalog import Catalog, fqn
 from .config import Options
@@ -30,11 +30,13 @@ class Engine:
         factory: ClientFactory = client_factory,
         approved: Iterable[str] = (),
         workflow: bool = False,
+        on_candidate: Callable[[str, str], None] | None = None,
     ):
         self.o = options
         self._catalog = catalog
         self.factory = factory
         self.approved = frozenset(approved)
+        self.on_candidate = on_candidate
         self.workflow = workflow
         self.meter = Meter()
         self.outcome = RunReport(options)
@@ -170,9 +172,9 @@ class Engine:
             ):
                 for db, seen in self.journal.aliases.items():
                     self.journal.aliases_confirmed(db, seen)
-            Reconciler(self.journal, self.catalog, self.reader, self._unstable).apply(
-                self.scopes, self.approved
-            )
+            Reconciler(
+                self.journal, self.catalog, self.reader, self._unstable, self.on_candidate
+            ).apply(self.scopes, self.approved)
         if self.meter.open or self.meter.close_failures:
             self.outcome.fail(SourceError("CLOSE_FAILED"))
 
