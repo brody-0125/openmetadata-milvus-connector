@@ -1,6 +1,6 @@
 # OpenMetadata Milvus Connector
 
-[한국어](README.ko.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Apache 2.0](LICENSE)
+[한국어](README.ko.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [Releasing](RELEASING.md) · [Apache 2.0](LICENSE)
 
 Discover Milvus collections in OpenMetadata and find the specific vector field that matches a dimension, metric, index and function. This independent Python connector works as a standalone CLI or an OpenMetadata `CustomDatabase` source.
 
