@@ -69,3 +69,63 @@ def test_workflow_prepare_checks_ownership(workflow, api):
     with pytest.raises(CatalogError, match="SERVICE_OWNERSHIP"):
         source(workflow, api).prepare()
     assert not api.writes
+
+
+@pytest.mark.parametrize("kind", ["table", "schema", "database"])
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        {"includes": ["loom_"]},
+        {"includes": ["^loom_A$"]},
+        {"excludes": ["^loom_B$"]},
+        {"includes": ["loom_"], "excludes": ["loom_b"]},
+    ],
+)
+def test_sdk_filter_semantics(workflow, api, kind, pattern):
+    from metadata.generated.schema.type.filterPattern import FilterPattern
+    from metadata.utils import filters
+
+    from .sdk_support import source
+
+    cfg = workflow["source"]["sourceConfig"]["config"]
+    cfg[kind + "FilterPattern"] = pattern
+    opts = source(workflow, api).options
+    for name in ["archive_loom_A", "LOOM_A", "loom_A", "loom_b", "other"]:
+        fqn = f"samples.default.default.{name}"
+        assert opts.allowed(kind, name, fqn) is not getattr(filters, "filter_by_" + kind)(
+            FilterPattern.model_validate(pattern), name
+        )
+
+
+def test_dotted_service_fqn_and_conflicting_filters(workflow, api):
+    from om_milvus.catalog import fqn
+
+    from .sdk_support import source
+
+    raw = workflow["source"]
+    raw["serviceName"] = "samples.v1"
+    raw["sourceConfig"]["config"].update(
+        useFqnForFiltering=True,
+        tableFilterPattern={"includes": [r'^"samples\.v1"\.default\.default\.LOOM_']},
+    )
+    opts = source(workflow, api).options
+    assert opts.allowed("table", "loom_a", fqn("samples.v1", "default", "default", "loom_a"))
+    raw["serviceConnection"]["config"]["connectionOptions"]["useFqnForFiltering"] = "false"
+    with pytest.raises(ConfigurationError, match="AMBIGUOUS_FQN_FILTER"):
+        source(workflow, api)
+
+
+def test_exclusions_prevent_any_detail_read(workflow, directory, api):
+    from .fakes import collection
+    from .sdk_support import collect, source
+
+    db = directory.databases["default"]
+    for idx, key in enumerate(["archive_loom_A", "LOOM_A", "loom_B"]):
+        db[key] = collection(key, 300 + idx)
+    workflow["source"]["sourceConfig"]["config"]["tableFilterPattern"] = {
+        "includes": ["loom_"],
+        "excludes": ["^LOOM_B$"],
+    }
+    report = collect(source(workflow, api), api)
+    assert report["excluded"] == 3 and report["succeeded"] == 1
+    assert set(directory.detail) == {("default", "LOOM_A")}

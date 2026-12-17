@@ -88,6 +88,13 @@ A masked or conflicting binding blocks writes.
 
 The CLI owns HTTP sessions. In SDK mode the workflow owns its authenticated catalog client and the sink. SDK initialization and sink behavior have separate transport and timeout policies. The adapter uses the 2.0.5.1 client's version-specific `_request` method for per-call timeouts, raw status handling and a zero SDK retry budget on connector requests. Run the SDK tests when changing ingestion versions.
 
+For workflow filters the connector delegates to the installed SDK helpers for databases, schemas
+and tables. They match from the start of a name, ignoring case. Excludes win. Use a leading `.*`
+for substring matches. Keep `useFqnForFiltering` in the pipeline. A conflicting value in connection
+options is rejected, including a conflict with the SDK's generated default. Standalone CLI filters
+retain their case-sensitive Python `re.search` behavior. Use explicit anchors and case flags if you
+need the same results in both modes.
+
 ## Resource limits
 
 The CLI reads at most 1 MiB of YAML. Registry input is limited to 4 MiB of UTF-8 JSON, 10,000 table keys

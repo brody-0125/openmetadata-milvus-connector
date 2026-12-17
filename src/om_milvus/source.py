@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from functools import cached_property
 
 from metadata.generated.schema.api.data.createDatabase import CreateDatabaseRequest
 from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
+from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.step import WorkflowFatalError
 from metadata.ingestion.api.steps import Source
+from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
 
 from .catalog import Catalog
 from .config import Options, as_bool
@@ -70,6 +73,23 @@ def _mapping(value) -> Metadata:
     return value
 
 
+_FILTERS = {"database": filter_by_database, "schema": filter_by_schema, "table": filter_by_table}
+
+
+class WorkflowOptions(Options):
+    """Keep SDK filter semantics out of the optional-dependency-free CLI."""
+
+    @cached_property
+    def filters(self) -> dict[str, FilterPattern]:
+        return {
+            kind: FilterPattern.model_validate(getattr(self, kind + "FilterPattern") or {})
+            for kind in _FILTERS
+        }
+
+    def allowed(self, key: str, name: str, fqn: str) -> bool:
+        return not _FILTERS[key](self.filters[key], fqn if self.useFqnForFiltering else name)
+
+
 def workflow_options(config_dict) -> Options:
     cfg = _mapping(config_dict)
     connection = _mapping(_mapping(cfg.get("serviceConnection")).get("config"))
@@ -93,13 +113,16 @@ def workflow_options(config_dict) -> Options:
                 raise ConfigurationError("AMBIGUOUS_FILTER")
             options[key] = supplied
     if run.get("useFqnForFiltering") is not None:
-        options.setdefault("useFqnForFiltering", run["useFqnForFiltering"])
+        flag = as_bool(run["useFqnForFiltering"])
+        if "useFqnForFiltering" in options and as_bool(options["useFqnForFiltering"]) != flag:
+            raise ConfigurationError("AMBIGUOUS_FQN_FILTER")
+        options["useFqnForFiltering"] = flag
     if not cfg.get("serviceName") or (
         "service" in options and options["service"] != cfg["serviceName"]
     ):
         raise ConfigurationError("SERVICE_MISMATCH")
     options["service"] = cfg["serviceName"]
-    parsed = Options.parse(options)
+    parsed = WorkflowOptions.parse(options)
     if parsed.markDeletedTables or any(
         as_bool(run[k])
         for k in ("markDeletedTables", "markDeletedSchemas", "markDeletedDatabases", "overrideMetadata")
