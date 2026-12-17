@@ -62,6 +62,25 @@ def _locked_database(path: str):
               service TEXT, run TEXT, stamp TEXT, db TEXT, name TEXT, kind TEXT, payload TEXT
             );
             """)
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='published_alias'"
+            ).fetchone():
+                # Seed existing journals from the last confirmed full inventory.
+                conn.executescript("""
+                BEGIN;
+                CREATE TABLE published_alias (
+                  service TEXT, db TEXT, name TEXT, cid TEXT, owner TEXT,
+                  PRIMARY KEY(service,db,name)
+                );
+                INSERT INTO published_alias
+                  SELECT a.service,a.db,a.name,a.cid,
+                    CASE WHEN count(t.name)=1 THEN min(t.name) END
+                  FROM alias a LEFT JOIN asset t
+                    ON t.service=a.service AND t.db=a.db AND t.cid=a.cid
+                  GROUP BY a.service,a.db,a.name,a.cid;
+                CREATE INDEX by_alias_owner ON published_alias(service,db,owner);
+                COMMIT;
+                """)
             yield conn
             conn.commit()
         finally:
@@ -144,6 +163,13 @@ class Journal:
             self.moved.add((db, prior["name"]))
             self.event(db, name, "RENAME_CANDIDATE", former=prior["name"], collectionId=cid)
 
+    def alias_available(self, db: str, name: str, cid: str, alias: str) -> bool:
+        prior = self.c.execute(
+            "SELECT cid,owner FROM published_alias WHERE service=? AND db=? AND name=?",
+            (self.s, db, alias),
+        ).fetchone()
+        return prior is None or (prior["cid"] == cid and prior["owner"] == name)
+
     def success(self, b: Bundle, table: Metadata, prev: Metadata) -> None:
         d = b.data
         db, name, cid = d["database"], d["collection"], d["id"]
@@ -158,6 +184,16 @@ class Journal:
             if was and was != f["id"]:
                 self.event(db, name, "FIELD_RECREATED", path=f["path"], old=was, new=f["id"])
         if self.o.includeAliases:
+            # Only a verified write (or read of unchanged state) retires a claim.
+            # Filtered runs update claims but never advance the full-inventory event baseline.
+            self.c.execute(
+                "DELETE FROM published_alias WHERE service=? AND db=? AND owner=? AND cid=?",
+                (self.s, db, name, cid),
+            )
+            self.c.executemany(
+                "INSERT INTO published_alias VALUES (?,?,?,?,?)",
+                [(self.s, db, a, cid, name) for a in d.get("aliases", [])],
+            )
             seen = self.aliases.setdefault(db, {})
             for a in d.get("aliases", []):
                 if a in seen and seen[a] != cid:
@@ -176,6 +212,10 @@ class Journal:
                 self.event(db, key, "ALIAS_RETARGETED", previous=old[key], current=cid)
             self.c.execute("INSERT OR REPLACE INTO alias VALUES(?,?,?,?)", (self.s, db, key, cid))
         for a in old.keys() - names.keys():
+            if self.c.execute(
+                "SELECT 1 FROM published_alias WHERE service=? AND db=? AND name=?", (self.s, db, a)
+            ).fetchone():
+                continue
             self.event(db, a, "ALIAS_REMOVED", previous=old[a])
             self.c.execute("DELETE FROM alias WHERE service=? AND db=? AND name=?", (self.s, db, a))
 
@@ -200,6 +240,10 @@ class Journal:
         self.c.execute(
             "DELETE FROM asset WHERE service=? AND db=? AND name=? AND tid=?",
             (self.s, asset["db"], asset["name"], asset["tid"]),
+        )
+        self.c.execute(
+            "DELETE FROM published_alias WHERE service=? AND db=? AND owner=? AND cid=?",
+            (self.s, asset["db"], asset["name"], asset["cid"]),
         )
         self.event(asset["db"], asset["name"], "SOFT_DELETED", collectionId=asset["cid"])
 

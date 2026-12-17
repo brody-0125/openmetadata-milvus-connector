@@ -132,8 +132,14 @@ class Publisher:
         if b.partial:
             self.failed = True
             self.report.partial(self.db, name, b.warnings)
-        elif self.o.includeAliases and self.claims.defer(name, item, confirm):
-            return False
+        elif self.o.includeAliases:
+            if self.claims.defer(name, item, confirm):
+                return False
+            if any(
+                not self.journal.alias_available(self.db, name, b.data["id"], alias)
+                for alias in b.data.get("aliases", [])
+            ):
+                raise IncompleteMetadata("ALIAS_OWNER_UNVERIFIED", "aliases")
         for code in b.warnings:
             self.report.warn(code)
         if b.partial:
