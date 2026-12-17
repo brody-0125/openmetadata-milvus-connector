@@ -8,6 +8,13 @@ live Milvus or OpenMetadata services. The optional OpenMetadata SDK tests
 run only in an environment with the compatible ingestion SDK; see
 [Validation](docs/validation.md).
 
+For a separate Python 3.12 SDK smoke test, use the installed wheel and
+`openmetadata-ingestion==2.0.5.1`. A clean installation of that SDK may need
+an explicit `pytz` install to import the SDK. That is a worker/test dependency,
+not a standalone connector requirement. From the checkout, run
+`python -m unittest -q tests.test_workflow_sdk`. These tests use SDK types
+and local doubles, not live catalog writes.
+
 ## Configure Trusted Publishing once
 
 1. In this GitHub repository, create an environment named `pypi`. Limit
