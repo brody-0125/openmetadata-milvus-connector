@@ -101,3 +101,22 @@ def test_early_public_iterator_close_releases_connections_and_lock(adapter, dire
     with exclusive(adapter.options.statePath) as conn:
         assert conn.execute("SELECT count(*) FROM asset").fetchone()[0] == 0
     assert adapter.last_report is None
+
+
+def test_workflow_reports_a_missing_empty_database(tmp_path, api, directory, monkeypatch):
+    from metadata.ingestion.api.step import WorkflowFatalError
+
+    from .sdk_support import collect, config, source
+
+    monkeypatch.setattr("pymilvus.MilvusClient", directory.factory)
+    cfg = config(tmp_path)
+    cfg["source"]["serviceConnection"]["config"]["connectionOptions"]["includeAllDatabases"] = "true"
+    directory.databases["other"] = {}
+    assert collect(source(cfg, api), api)["status"] == "SUCCESS"
+    del directory.databases["other"]
+    reader = source(cfg, api)
+    with pytest.raises(WorkflowFatalError):
+        collect(reader, api)
+    assert reader.last_report["unknownDatabases"] == ["other"]
+    assert reader.get_status().failures[0].name == "samples.other"
+    assert not reader.last_report["deletion"]["deleted"]

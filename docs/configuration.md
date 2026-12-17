@@ -102,6 +102,12 @@ and 10,000 declarations in total. Oversized inputs fail before ingestion. Search
 1,000 matches by default. Use `--limit` (1 to 10,000) and continue with `--offset` equal to
 `nextOffset` until that field is null. Keep the catalog stable while paging.
 
+Full multi-database runs compare the visible database names, including empty databases,
+against a confirmed inventory for the same service ID, endpoint, instance, authentication
+mode and visibility key. A missing database marks the run incomplete even when deletion is off.
+Check access and filters. After confirming an intentional change, rotate `visibilityKey` to
+start a new inventory for the new scope. A missing database never authorizes deletion.
+
 ## Guarded soft deletion
 
 The default `markDeletedTables: false` disables reconciliation. Deletion is limited to the standalone CLI, catalog tables and the exact UUID set approved for the current invocation.
@@ -112,5 +118,11 @@ The default `markDeletedTables: false` disables reconciliation. Deletion is limi
 - The report shows the exact candidate count and up to 100 names, bounded further by a positive cap. When `deletion.truncated` is true, use `sync --candidate-report review.jsonl` without approvals to export every eligible FQN and ID. Use a fresh filename and only trust the file after a successful run. The review run never authorizes a deletion.
 - A dedicated synchronous PyMilvus handler observes repeated stub calls and disables channel-level retries. `sourceRetries` includes `sdkRetries`. Missing RPC evidence (`unobservedReads`) or a retry resets the absence streak, including during final verification.
 - Pass one `--approve-table-id` per reviewed catalog UUID after `sync`. A missing, extra or over-limit set authorizes no deletion. The connector re-lists the scope, checks individual source absence, verifies the catalog ID and definition digest, requests a non-recursive soft delete, then reads the deleted entity back.
+
+The connector commits the reviewed target identity before each DELETE. If a response is lost,
+the next complete run with the same binding and deletion settings reads the UUID including
+deleted entities. A matching tombstone retires its journal entry once. A matching active table
+starts a fresh absence streak. An uncertain or mismatched result blocks reconciliation and
+requires investigation. Recovery never replays the previous DELETE.
 
 No cross-system transaction exists. Stop competing writers during maintenance. A failure during a batch can leave earlier, already verified soft deletes in place. Inspect the report, the catalog and the journal before resuming. The connector never deletes a Milvus object or hard-deletes a catalog entity.

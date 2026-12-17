@@ -51,6 +51,9 @@ def _locked_database(path: str):
             CREATE TABLE IF NOT EXISTS inventory (
               service TEXT, db TEXT, PRIMARY KEY(service,db)
             );
+            CREATE TABLE IF NOT EXISTS database_visibility (
+              service TEXT, context TEXT, db TEXT, PRIMARY KEY(service,context,db)
+            );
             CREATE TABLE IF NOT EXISTS asset (
               service TEXT, db TEXT, name TEXT, cid TEXT, tid TEXT, checksum TEXT, observed TEXT,
               missing INTEGER DEFAULT 0, run TEXT, PRIMARY KEY(service,db,name)
@@ -130,19 +133,31 @@ class Journal:
     def reset_absences(self) -> None:
         self.c.execute("UPDATE asset SET missing=0 WHERE service=?", (self.s,))
 
-    def missing_databases(self, databases: set[str]) -> set[str]:
-        """An empty DB has no assets, so keep its existence independently."""
+    def visibility_context(self, service_id: str) -> str:
+        o = self.o
+        return digest([service_id, o.instance, o.uri, o.databaseName, o.authType, o.visibilityKey])
+
+    def missing_databases(self, context: str, databases: set[str]) -> set[str]:
+        """Compare only like-for-like complete inventories, including databases with no assets."""
         known = {
             r[0]
             for r in self.c.execute(
-                "SELECT db FROM inventory WHERE service=? UNION SELECT db FROM asset WHERE service=?",
-                (self.s, self.s),
+                "SELECT db FROM database_visibility WHERE service=? AND context=?", (self.s, context)
             )
         }
-        self.c.executemany(
-            "INSERT OR IGNORE INTO inventory VALUES(?,?)", [(self.s, db) for db in databases]
-        )
+        if not known and self.same:
+            # Older journals tracked only deletion-enabled inventories.
+            known.update(
+                r[0] for r in self.c.execute("SELECT db FROM inventory WHERE service=?", (self.s,))
+            )
         return known - databases
+
+    def confirm_databases(self, context: str, databases: list[str]) -> None:
+        self.c.executemany(
+            "INSERT OR IGNORE INTO database_visibility VALUES(?,?,?)",
+            ((self.s, context, db) for db in databases),
+        )
+        self.c.execute("DELETE FROM inventory WHERE service=?", (self.s,))
 
     def row(self, db: str, name: str) -> sqlite3.Row | None:
         return self.c.execute(

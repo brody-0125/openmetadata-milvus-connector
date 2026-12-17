@@ -153,11 +153,17 @@ class Engine:
         self.entries = registry(o.registryPath)
         service_id = self.catalog.init(o.service, register=False)
         databases = self.databases()
-        if o.includeAllDatabases and o.markDeletedTables:
-            missing = self.journal.missing_databases(set(databases))
-            if missing or not databases:
-                self.report["unknownDatabases"].extend(sorted(missing))
-                self.outcome.fail(IncompleteMetadata("DATABASE_NOT_VISIBLE", "discovery"))
+        full_inventory = o.includeAllDatabases and not any(
+            (o.databaseFilterPattern, o.tableFilterPattern, o.schemaFilterPattern)
+        )
+        context = self.journal.visibility_context(service_id)
+        if full_inventory:
+            missing = sorted(self.journal.missing_databases(context, set(databases)))
+            self.report["unknownDatabases"].extend(missing)
+            for absent in missing:
+                self.outcome.fail(IncompleteMetadata("DATABASE_NOT_VISIBLE", "discovery"), absent)
+            if not databases and not missing:
+                self.outcome.fail(IncompleteMetadata("EMPTY_DATABASE_INVENTORY", "discovery"))
         for db in databases:
             try:
                 yield from self.database(db)
@@ -167,6 +173,8 @@ class Engine:
                 self.outcome.fail(ex, db, stage="database")
                 self.outcome.account_remaining()
         if self.outcome.complete and not self.meter.open and not self.meter.close_failures:
+            if full_inventory and not self._unstable():
+                self.journal.confirm_databases(context, databases)
             if o.includeAliases and not any(
                 (o.databaseFilterPattern, o.tableFilterPattern, o.schemaFilterPattern)
             ):
