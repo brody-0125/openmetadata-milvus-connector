@@ -1,0 +1,41 @@
+# Install this connector in the ingestion worker. Run CLI init once for the same service.
+source:
+  type: customDatabase
+  serviceName: textile_vectors
+  serviceConnection:
+    config:
+      type: CustomDatabase
+      sourcePythonClass: om_milvus.source.MilvusSource
+      connectionOptions:
+        instance: textile_dev_01
+        uri: https://milvus.example.invalid:19530
+        statePath: /var/lib/om-milvus/checkpoints.sqlite
+        databaseName: default
+        authType: token
+        secure: "true"
+        timeout: "30"
+        maxRetries: "3"
+        includePartitionDetails: "true"
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      tableFilterPattern:
+        includes:
+          - '^loom_20000(_text)?$'
+      useFqnForFiltering: false
+      markDeletedTables: false
+      markDeletedSchemas: false
+      markDeletedDatabases: false
+      overrideMetadata: false
+sink:
+  type: metadata-rest
+  config:
+    enable_async_pipeline: false
+    bulk_sink_batch_size: 1
+workflowConfig:
+  loggerLevel: ERROR
+  openMetadataServerConfig:
+    hostPort: https://metadata.example.invalid/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: "${OM_JWT}"

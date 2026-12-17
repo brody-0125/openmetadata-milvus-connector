@@ -1,0 +1,149 @@
+"""Project normalized fields to OpenMetadata columns without transferring annotations across identities."""
+
+from __future__ import annotations
+
+from .contracts import Metadata
+from .errors import IncompleteMetadata
+
+SCALAR = {
+    "BOOL": "BOOLEAN",
+    "INT8": "TINYINT",
+    "INT16": "SMALLINT",
+    "INT32": "INT",
+    "INT64": "BIGINT",
+    "FLOAT": "FLOAT",
+    "DOUBLE": "DOUBLE",
+    "STRING": "STRING",
+    "VARCHAR": "VARCHAR",
+    "ARRAY": "ARRAY",
+    "JSON": "JSON",
+    "GEOMETRY": "GEOMETRY",
+    "TIMESTAMPTZ": "TIMESTAMPZ",
+    "STRUCT": "STRUCT",
+    "BINARY_VECTOR": "VARBINARY",
+    "SPARSE_FLOAT_VECTOR": "UNKNOWN",
+}
+DENSE = ("FLOAT_VECTOR", "FLOAT16_VECTOR", "BFLOAT16_VECTOR", "INT8_VECTOR")
+
+
+def column(f: dict) -> dict:
+    k = f["type"]
+    c = {"name": f["name"], "dataType": SCALAR.get(k, "UNKNOWN"), "dataTypeDisplay": k}
+    if "description" in f:
+        c["description"] = f["description"]
+    if f.get("primary"):
+        c["constraint"] = "PRIMARY_KEY"
+    if "dimension" in f:
+        c["dataTypeDisplay"] += f"({f['dimension']})"
+    if k in DENSE:
+        c.update(dataType="ARRAY", arrayDataType="TINYINT" if k == "INT8_VECTOR" else "FLOAT")
+    if k == "ARRAY":
+        c.update(arrayDataType=SCALAR.get(f.get("elementType"), "UNKNOWN"))
+    if k == "ARRAY_OF_STRUCT":
+        c.update(dataType="ARRAY", arrayDataType="STRUCT")
+    if "children" in f:
+        c["children"] = [column(ch) for ch in f["children"]]
+    if k == "VARCHAR" and "maxLengthBytes" in f:
+        c["dataLength"] = f["maxLengthBytes"]
+    if k == "BINARY_VECTOR":
+        c["dataLength"] = f["dimension"] // 8
+    return c
+
+
+def columns_equal(
+    stored: list[Metadata], desired: list[Metadata], *, descriptions: bool = False
+) -> bool:
+    if len(stored) != len(desired):
+        return False
+    for actual, expected in zip(stored, desired, strict=True):
+        if descriptions and (actual.get("description") or "") != (expected.get("description") or ""):
+            return False
+        for key in ("name", "dataType", "arrayDataType", "constraint", "dataLength"):
+            if expected.get(key) != actual.get(key) and not (
+                key == "dataLength" and key not in expected
+            ):
+                return False
+        if (actual.get("dataTypeDisplay") or "").casefold() != expected.get(
+            "dataTypeDisplay", ""
+        ).casefold():
+            return False
+        if not columns_equal(
+            actual.get("children") or [], expected.get("children") or [], descriptions=descriptions
+        ):
+            return False
+    return True
+
+
+_PRESERVE = (
+    "description",
+    "displayName",
+    "tags",
+    "customMetrics",
+    "extension",
+    "glossaryTerms",
+    "owners",
+)
+
+
+def _curated(column: Metadata, original: Metadata) -> bool:
+    """An ingested description alone is not evidence of a manual edit."""
+    manual = column.get("description")
+    return bool(
+        (manual and manual != original.get("description")) or any(column.get(k) for k in _PRESERVE[1:])
+    )
+
+
+def _guard_removed(
+    stored: dict[str, Metadata], originals: dict[str, Metadata], current: set[str]
+) -> None:
+    for name in stored.keys() - current:
+        prior = stored[name]
+        original = originals.get(name, {})
+        if _curated(prior, original):
+            raise IncompleteMetadata("CURATED_FIELD_CONFLICT", "ownership")
+        _guard_removed(
+            {c["name"]: c for c in prior.get("children") or []},
+            {f["name"]: f for f in original.get("children") or []},
+            set(),
+        )
+
+
+def merge_columns(
+    old: list[Metadata],
+    desired: list[Metadata],
+    before: list[Metadata],
+    after: list[Metadata],
+    *,
+    parent_changed: bool = False,
+) -> list[Metadata]:
+    """Match siblings by name and field ID at every depth, including struct ancestors."""
+    stored = {c["name"]: c for c in old}
+    originals = {f["name"]: f for f in before}
+    _guard_removed(stored, originals, {f["name"] for f in after})
+    result = []
+    for col, fld in zip(desired, after, strict=True):
+        name = col["name"]
+        prior = stored.get(name, {})
+        src = originals.get(name, {})
+        changed = parent_changed or src.get("id") != fld["id"]
+        if changed and _curated(prior, src):
+            raise IncompleteMetadata("CURATED_FIELD_CONFLICT", "ownership")
+        merged = col.copy()
+        if not changed:
+            merged.update({k: prior[k] for k in _PRESERVE if k in prior})
+        if prior.get("children") and not col.get("children"):
+            _guard_removed(
+                {c["name"]: c for c in prior["children"]},
+                {f["name"]: f for f in src.get("children", [])},
+                set(),
+            )
+        if "children" in col:
+            merged["children"] = merge_columns(
+                prior.get("children") or [],
+                col["children"],
+                src.get("children", []),
+                fld["children"],
+                parent_changed=changed,
+            )
+        result.append(merged)
+    return result

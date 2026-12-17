@@ -1,0 +1,11 @@
+{
+  "textile_vectors.default.default.loom_20000": [
+    {
+      "path": ["pattern"],
+      "model": "synthetic-pattern",
+      "provider": "local",
+      "version": "1",
+      "dimension": 384
+    }
+  ]
+}

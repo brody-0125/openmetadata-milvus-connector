@@ -1,0 +1,279 @@
+"""OpenMetadata entity operations, synchronous creation records and verified writes."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from typing import Any
+from urllib.parse import quote
+
+from .config import service_name
+from .contracts import CatalogTransport, Create, Metadata, Records
+from .errors import CatalogError, IncompleteMetadata, Problem
+from .errors import http_error as http_error
+from .model import compact, summary
+from .projection import column, columns_equal, merge_columns
+from .retry import read_with_retry
+from .transport import HTTP as HTTP
+
+DEFINITION = "milvusDefinition"
+VECTORS = "milvusVectors"
+PROPERTIES = {
+    "table": {
+        DEFINITION: "Milvus schema, indexes, aliases and function bindings by field path (JSON).",
+        VECTORS: "Milvus vector paths, element types, dimensions, index types and metrics.",
+    },
+    "database": {"milvusDatabase": "Milvus database properties explicitly exposed by the SDK (JSON)."},
+}
+
+
+def fqn(*parts):
+    try:
+        from metadata.utils.fqn import quote_name
+    except ImportError:
+
+        def quote_name(n):
+            return f'"{n}"' if "." in n else n
+
+    return ".".join(quote_name(p) for p in parts)
+
+
+class Catalog:
+    def __init__(self, transport: CatalogTransport, attempts: int = 0):
+        self.transport = transport
+        self.attempts = attempts
+        self.calls = 0
+        self.retries = 0
+        self.lock = threading.Lock()
+
+    def request(
+        self, method: str, path: str, data: Any = None, *, missing: bool = False
+    ) -> Metadata | None:
+        def send():
+            with self.lock:
+                self.calls += 1
+            try:
+                return self.transport.request(method, path, data)
+            except Problem as ex:
+                if missing and ex.code == "HTTP_404":
+                    return None
+                raise
+
+        def retried():
+            with self.lock:
+                self.retries += 1
+
+        if method == "GET":
+            return read_with_retry(send, self.attempts, retried)
+        return send()
+
+    def get(self, kind: str, key: str, fields: str = "") -> Metadata | None:
+        query = "?fields=" + fields if fields else ""
+        return self.request("GET", f"/{kind}/name/{quote(key, safe='')}{query}", missing=True)
+
+    def init(self, service: str, *, register: bool = True) -> str:
+        """Explicit, idempotent, never repurpose a property with a different type."""
+        service_name(service)
+        string = self.get("metadata/types", "string")
+        for entity, properties in PROPERTIES.items():
+            obj = self.get("metadata/types", entity, "customProperties")
+            if not obj or not string:
+                raise CatalogError("MISSING_CATALOG_TYPE", "bootstrap")
+            for key, desc in properties.items():
+                existing = next((p for p in obj.get("customProperties", []) if p["name"] == key), None)
+                if existing is None and register:
+                    self.request(
+                        "PUT",
+                        "/metadata/types/" + obj["id"],
+                        {
+                            "name": key,
+                            "description": desc,
+                            "propertyType": {"id": string["id"], "type": "type"},
+                        },
+                    )
+                    reread = self.get("metadata/types", entity, "customProperties")
+                    existing = next(
+                        (p for p in reread.get("customProperties", []) if p["name"] == key), None
+                    )
+                if not existing or str(existing["propertyType"]["id"]) != str(string["id"]):
+                    raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
+        obj = self.get("services/databaseServices", fqn(service))
+        if not obj and register:
+            self.request(
+                "POST",
+                "/services/databaseServices",
+                {
+                    "name": service,
+                    "serviceType": "CustomDatabase",
+                    "connection": {
+                        "config": {
+                            "type": "CustomDatabase",
+                            "sourcePythonClass": "om_milvus.source.MilvusSource",
+                        }
+                    },
+                },
+            )
+            obj = self.get("services/databaseServices", fqn(service))
+        if not obj or obj["serviceType"] != "CustomDatabase" or obj.get("deleted"):
+            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        return obj["id"]
+
+    def create(self, record: Create):
+        self.request("POST", "/" + record.kind, record.data)
+
+    def patch(self, kind, old, changes):
+        if changes:
+            # Server-side JSON Patch tests reject writes against a stale observed version.
+            guard = [{"op": "test", "path": "/version", "value": old["version"]}]
+            self.request("PATCH", f"/{kind}/{old['id']}", guard + changes)
+
+    def read(self, table: str) -> Metadata | None:
+        # Explicitly detect a soft-deleted name before a sink could restore it through upsert.
+        path = "/tables/name/" + quote(table, safe="") + "?fields=extension,tags&include=all"
+        return self.request("GET", path, missing=True)
+
+    def parents(self, service: str, db: str, properties: Metadata | None) -> Records:
+        key = fqn(service, db)
+        row = self.get("databases", key, "extension")
+        prop = compact(properties) if properties is not None else None
+        if not row:
+            doc = {"name": db, "service": fqn(service)}
+            if prop is not None:
+                doc["extension"] = {"milvusDatabase": prop}
+            yield Create("databases", doc)
+        elif prop is not None and (row.get("extension") or {}).get("milvusDatabase") != prop:
+            self.patch("databases", row, extension_ops(row, {"milvusDatabase": prop}))
+        actual = self.get("databases", key, "extension")
+        if (
+            not actual
+            or actual.get("deleted")
+            or (prop is not None and (actual.get("extension") or {}).get("milvusDatabase") != prop)
+        ):
+            raise CatalogError("DATABASE_READBACK", "catalog")
+        schema = fqn(service, db, "default")
+        if not self.get("databaseSchemas", schema):
+            yield Create("databaseSchemas", {"name": "default", "database": key})
+            if not self.get("databaseSchemas", schema):
+                raise CatalogError("SCHEMA_READBACK", "catalog")
+
+    def write(
+        self,
+        service: str,
+        definition: Metadata,
+        old: Metadata | None,
+        *,
+        tags: list[Metadata] | None = None,
+    ) -> Records:
+        table = fqn(service, definition["database"], "default", definition["collection"])
+        ext = {DEFINITION: compact(definition), VECTORS: summary(definition)}
+        cols = [column(f) for f in definition["fields"]]
+        if not old:
+            doc = {
+                "databaseSchema": fqn(service, definition["database"], "default"),
+                "name": definition["collection"],
+                "columns": cols,
+                "extension": ext,
+            }
+            if definition.get("description"):
+                doc["description"] = definition["description"]
+            if tags:
+                doc["tags"] = tags
+            yield Create("tables", doc)
+        else:
+            changes = extension_ops(old, ext)
+            before = previous(
+                old, definition["instance"], definition["database"], definition["collection"]
+            )
+            merged = merge_columns(old["columns"], cols, before["fields"], definition["fields"])
+            if not columns_equal(old["columns"], merged, descriptions=True):
+                changes.append({"op": "replace", "path": "/columns", "value": merged})
+            if tags is not None and tag_names(tags) != tag_names(old.get("tags", [])):
+                changes.append({"op": "add", "path": "/tags", "value": tags})
+            if not changes:
+                return old
+            self.patch("tables", old, changes)
+        actual = self.read(table)
+        if (
+            not actual
+            or actual.get("deleted")
+            or not columns_equal(actual["columns"], cols)
+            or any((actual.get("extension") or {}).get(k) != v for k, v in ext.items())
+            or (old and old["id"] != actual["id"])
+            or (tags is not None and tag_names(actual.get("tags", [])) != tag_names(tags))
+        ):
+            raise IncompleteMetadata("TABLE_READBACK", "catalog")
+        return actual
+
+    def _pages(self, base: str) -> Iterator[Metadata]:
+        seen = set()
+        path = base
+        while True:
+            page = self.request("GET", path)
+            if not isinstance(page, dict) or not isinstance(page.get("data"), list):
+                raise CatalogError("INVALID_PAGE")
+            yield from page["data"]
+            after = page.get("paging", {}).get("after")
+            if not after:
+                return
+            if not isinstance(after, str) or after in seen:
+                raise CatalogError("PAGING_CYCLE")
+            seen.add(after)
+            path = base + "&after=" + quote(after, safe="")
+
+    def scan(self, service: str) -> Iterator[Metadata]:
+        """OpenMetadata 2.0.5 does not scope /tables by service. Page per database."""
+        service_name(service)
+        for db in self._pages("/databases?limit=100&service=" + quote(fqn(service), safe="")):
+            if db.get("deleted") or db.get("service", {}).get("name") != service:
+                continue
+            key = db["fullyQualifiedName"]
+            for tbl in self._pages(
+                "/tables?limit=100&fields=extension&database=" + quote(key, safe="")
+            ):
+                if (
+                    not tbl.get("deleted")
+                    and tbl.get("service", {}).get("name") == service
+                    and tbl.get("fullyQualifiedName", "").startswith(key + ".")
+                ):
+                    yield tbl
+
+
+def extension_ops(old, desired):
+    prev = old.get("extension") or {}
+    if not prev:
+        return [{"op": "add", "path": "/extension", "value": desired}]
+    return [
+        {"op": "add", "path": "/extension/" + k, "value": v}
+        for k, v in desired.items()
+        if prev.get(k) != v
+    ]
+
+
+def previous(old, instance, db, name):
+    if not old:
+        return {}
+    if old.get("deleted"):
+        raise CatalogError("SOFT_DELETED", "ownership")
+    try:
+        prev = json.loads(old["extension"][DEFINITION])
+        if (prev["format"], prev["instance"], prev["database"], prev["collection"]) != (
+            1,
+            instance,
+            db,
+            name,
+        ):
+            raise ValueError
+        if (
+            not isinstance(prev.get("fields"), list)
+            or not prev["fields"]
+            or not isinstance(prev.get("id"), str)
+        ):
+            raise ValueError
+        return prev
+    except (ValueError, TypeError, KeyError):
+        raise CatalogError("UNMANAGED_TABLE", "ownership") from None
+
+
+def tag_names(tags):
+    return sorted(t["tagFQN"] for t in (tags or []))

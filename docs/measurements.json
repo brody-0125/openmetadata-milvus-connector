@@ -1,0 +1,738 @@
+{
+  "baseline": {
+    "wheelSha256": "a2f61b12f73350ddc68a0545b47032d6ea0ec321435628a3855d005f3d2fd462",
+    "scope": "standalone local Docker, before the refactor",
+    "openMetadata": "2.0.5",
+    "ingestion": "2.0.5.1",
+    "pyMilvus": "2.6.19",
+    "profiles": [
+      {
+        "milvus": "2.6.17",
+        "scale": [
+          {
+            "size": 100,
+            "round": 1,
+            "seconds": 5.015,
+            "peakRss": 105205760,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 200,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 100,
+              "list_collections": 1,
+              "list_indexes": 100
+            },
+            "catalogCalls": 310,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 100
+          },
+          {
+            "size": 100,
+            "round": 2,
+            "seconds": 4.235,
+            "peakRss": 105512960,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 200,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 100,
+              "list_collections": 1,
+              "list_indexes": 100
+            },
+            "catalogCalls": 310,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 100
+          },
+          {
+            "size": 100,
+            "round": 3,
+            "seconds": 4.188,
+            "peakRss": 105828352,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 200,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 100,
+              "list_collections": 1,
+              "list_indexes": 100
+            },
+            "catalogCalls": 310,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 100
+          },
+          {
+            "size": 1000,
+            "round": 1,
+            "seconds": 39.61,
+            "peakRss": 106815488,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 2000,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 1000,
+              "list_collections": 1,
+              "list_indexes": 1000
+            },
+            "catalogCalls": 3010,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 1000
+          },
+          {
+            "size": 10000,
+            "round": 1,
+            "seconds": 397.875,
+            "peakRss": 109748224,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 20000,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 10000,
+              "list_collections": 1,
+              "list_indexes": 10000
+            },
+            "catalogCalls": 30010,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 10000
+          }
+        ],
+        "faultInjection": {
+          "cases": 45,
+          "expectedFailures": 12,
+          "recovered": 24,
+          "secondsByLabel": {
+            "baseline": [
+              0.219,
+              0.213,
+              0.21
+            ],
+            "milvus latency": [
+              3.113,
+              3.058,
+              3.047
+            ],
+            "milvus timeout": [
+              1.042,
+              1.118,
+              1.02
+            ],
+            "milvus restored 1 after timeout": [
+              0.277,
+              0.218,
+              0.215
+            ],
+            "milvus restored 2 after timeout": [
+              0.253,
+              0.198,
+              0.234
+            ],
+            "milvus offline": [
+              0.107,
+              0.104,
+              0.094
+            ],
+            "milvus restored 1 after offline": [
+              0.232,
+              0.212,
+              0.21
+            ],
+            "milvus restored 2 after offline": [
+              0.22,
+              0.212,
+              0.242
+            ],
+            "catalog latency": [
+              1.474,
+              1.483,
+              1.562
+            ],
+            "catalog timeout": [
+              1.825,
+              1.819,
+              1.821
+            ],
+            "catalog restored 1 after timeout": [
+              0.332,
+              0.242,
+              0.24
+            ],
+            "catalog restored 2 after timeout": [
+              0.218,
+              0.212,
+              0.22
+            ],
+            "catalog offline": [
+              2.015,
+              2.018,
+              2.015
+            ],
+            "catalog restored 1 after offline": [
+              0.251,
+              0.241,
+              0.214
+            ],
+            "catalog restored 2 after offline": [
+              0.225,
+              0.217,
+              0.253
+            ]
+          }
+        },
+        "recovery": [
+          {
+            "scenario": "lost response after create",
+            "observed": "PARTIAL",
+            "deleted": 0
+          },
+          {
+            "scenario": "continue after lost response",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "concurrent invocation fenced",
+            "observed": "FAILED",
+            "deleted": 0
+          },
+          {
+            "scenario": "stop before extension patch",
+            "observed": "PARTIAL",
+            "deleted": 0
+          },
+          {
+            "scenario": "lost extension response",
+            "observed": "PARTIAL",
+            "deleted": 0
+          },
+          {
+            "scenario": "recover extension",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "alias retarget",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "interrupt before checkpoint",
+            "observed": "FAILED",
+            "deleted": 0
+          },
+          {
+            "scenario": "recover checkpoint",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "unmap alias",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "establish clean scope",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "first absence",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "threshold reached without approval",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "mismatched approval",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "filter clears absence count",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "baseline after filter change",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "first absence again",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "approved isolated catalog-only soft delete",
+            "observed": "SUCCESS",
+            "deleted": 1
+          },
+          {
+            "scenario": "deletion retry is a no-op",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "same name different collection ID",
+            "observed": "PARTIAL",
+            "deleted": 0
+          }
+        ],
+        "soak": {
+          "successes": 48,
+          "duration": 14400.0002,
+          "missing": 0,
+          "failures": 0,
+          "overlaps": 0,
+          "resources": {
+            "rss": {
+              "first": 401350656,
+              "last": 404934656,
+              "min": 401350656,
+              "max": 404934656,
+              "median": 404117504,
+              "stddev": 846821.826
+            },
+            "fds": {
+              "first": 4,
+              "last": 4,
+              "min": 4,
+              "max": 4,
+              "median": 4,
+              "stddev": 0
+            },
+            "tcp": {
+              "first": 0,
+              "last": 0,
+              "min": 0,
+              "max": 0,
+              "median": 0,
+              "stddev": 0
+            },
+            "closeWait": {
+              "first": 0,
+              "last": 0,
+              "min": 0,
+              "max": 0,
+              "median": 0,
+              "stddev": 0
+            },
+            "established": {
+              "first": 0,
+              "last": 0,
+              "min": 0,
+              "max": 0,
+              "median": 0,
+              "stddev": 0
+            },
+            "threads": {
+              "first": 26,
+              "last": 26,
+              "min": 26,
+              "max": 26,
+              "median": 26,
+              "stddev": 0
+            }
+          },
+          "restoreVerified": true,
+          "restoreSeconds": 9.113
+        }
+      },
+      {
+        "milvus": "2.5.27",
+        "scale": [
+          {
+            "size": 100,
+            "round": 1,
+            "seconds": 6.281,
+            "peakRss": 105930752,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 200,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 100,
+              "list_collections": 1,
+              "list_indexes": 100
+            },
+            "catalogCalls": 310,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 100
+          },
+          {
+            "size": 100,
+            "round": 2,
+            "seconds": 4.703,
+            "peakRss": 106201088,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 200,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 100,
+              "list_collections": 1,
+              "list_indexes": 100
+            },
+            "catalogCalls": 310,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 100
+          },
+          {
+            "size": 100,
+            "round": 3,
+            "seconds": 5.094,
+            "peakRss": 105889792,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 200,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 100,
+              "list_collections": 1,
+              "list_indexes": 100
+            },
+            "catalogCalls": 310,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 100
+          },
+          {
+            "size": 1000,
+            "round": 1,
+            "seconds": 54.969,
+            "peakRss": 106733568,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 2000,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 1000,
+              "list_collections": 1,
+              "list_indexes": 1000
+            },
+            "catalogCalls": 3010,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 1000
+          },
+          {
+            "size": 10000,
+            "round": 1,
+            "seconds": 616.829,
+            "peakRss": 109912064,
+            "sourceCalls": {
+              "connect": 6,
+              "describe_collection": 20000,
+              "describe_database": 1,
+              "get_server_version": 1,
+              "list_aliases": 10000,
+              "list_collections": 1,
+              "list_indexes": 10000
+            },
+            "catalogCalls": 30010,
+            "sourceRetries": 0,
+            "catalogRetries": 0,
+            "audited": 10000
+          }
+        ],
+        "faultInjection": {
+          "cases": 45,
+          "expectedFailures": 12,
+          "recovered": 24,
+          "secondsByLabel": {
+            "baseline": [
+              0.383,
+              2.496,
+              0.284
+            ],
+            "milvus latency": [
+              3.152,
+              18.443,
+              4.285
+            ],
+            "milvus timeout": [
+              1.18,
+              5.838,
+              3.543
+            ],
+            "milvus restored 1 after timeout": [
+              0.346,
+              2.348,
+              0.282
+            ],
+            "milvus restored 2 after timeout": [
+              0.331,
+              0.377,
+              0.26
+            ],
+            "milvus offline": [
+              0.144,
+              0.16,
+              0.157
+            ],
+            "milvus restored 1 after offline": [
+              0.317,
+              0.344,
+              0.289
+            ],
+            "milvus restored 2 after offline": [
+              0.22,
+              0.216,
+              0.316
+            ],
+            "catalog latency": [
+              1.526,
+              1.458,
+              1.533
+            ],
+            "catalog timeout": [
+              21.449,
+              1.822,
+              1.822
+            ],
+            "catalog restored 1 after timeout": [
+              5.696,
+              0.256,
+              0.273
+            ],
+            "catalog restored 2 after timeout": [
+              0.244,
+              0.269,
+              0.496
+            ],
+            "catalog offline": [
+              2.022,
+              2.019,
+              2.017
+            ],
+            "catalog restored 1 after offline": [
+              2.249,
+              0.303,
+              6.796
+            ],
+            "catalog restored 2 after offline": [
+              1.375,
+              0.303,
+              0.384
+            ]
+          }
+        },
+        "recovery": [
+          {
+            "scenario": "lost response after create",
+            "observed": "PARTIAL",
+            "deleted": 0
+          },
+          {
+            "scenario": "continue after lost response",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "concurrent invocation fenced",
+            "observed": "FAILED",
+            "deleted": 0
+          },
+          {
+            "scenario": "stop before extension patch",
+            "observed": "PARTIAL",
+            "deleted": 0
+          },
+          {
+            "scenario": "lost extension response",
+            "observed": "PARTIAL",
+            "deleted": 0
+          },
+          {
+            "scenario": "recover extension",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "alias retarget",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "interrupt before checkpoint",
+            "observed": "FAILED",
+            "deleted": 0
+          },
+          {
+            "scenario": "recover checkpoint",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "unmap alias",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "establish clean scope",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "first absence",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "threshold reached without approval",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "mismatched approval",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "filter clears absence count",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "baseline after filter change",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "first absence again",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "approved isolated catalog-only soft delete",
+            "observed": "SUCCESS",
+            "deleted": 1
+          },
+          {
+            "scenario": "deletion retry is a no-op",
+            "observed": "SUCCESS",
+            "deleted": 0
+          },
+          {
+            "scenario": "same name different collection ID",
+            "observed": "PARTIAL",
+            "deleted": 0
+          }
+        ],
+        "soak": {
+          "successes": 48,
+          "duration": 14400.0002,
+          "missing": 0,
+          "failures": 0,
+          "overlaps": 0,
+          "resources": {
+            "rss": {
+              "first": 401432576,
+              "last": 405123072,
+              "min": 401432576,
+              "max": 405123072,
+              "median": 403867648,
+              "stddev": 768386.084
+            },
+            "fds": {
+              "first": 4,
+              "last": 4,
+              "min": 4,
+              "max": 4,
+              "median": 4,
+              "stddev": 0
+            },
+            "tcp": {
+              "first": 0,
+              "last": 0,
+              "min": 0,
+              "max": 0,
+              "median": 0,
+              "stddev": 0
+            },
+            "closeWait": {
+              "first": 0,
+              "last": 0,
+              "min": 0,
+              "max": 0,
+              "median": 0,
+              "stddev": 0
+            },
+            "established": {
+              "first": 0,
+              "last": 0,
+              "min": 0,
+              "max": 0,
+              "median": 0,
+              "stddev": 0
+            },
+            "threads": {
+              "first": 26,
+              "last": 26,
+              "min": 26,
+              "max": 26,
+              "median": 26,
+              "stddev": 0
+            }
+          },
+          "restoreVerified": true,
+          "restoreSeconds": 8.718
+        }
+      }
+    ]
+  },
+  "functional": {
+    "wheelSha256": "c78a564066e34e23504947eb750061a4f19749c9433d3aff62df85773e026c98",
+    "offline": 215,
+    "ingestionSdk": 8,
+    "profiles": [
+      {
+        "milvus": "2.6.17",
+        "cli": [
+          "check",
+          "init",
+          "sync twice",
+          "field and index filtering",
+          "BM25 lookup"
+        ],
+        "workflow": {
+          "selected": 2,
+          "excluded": 2,
+          "stableAfterAnnotation": true
+        },
+        "authenticatedCollections": 11,
+        "repeatStable": true
+      },
+      {
+        "milvus": "2.5.27",
+        "cli": [
+          "check",
+          "init",
+          "sync twice",
+          "field and index filtering",
+          "BM25 lookup"
+        ],
+        "workflow": {
+          "selected": 2,
+          "excluded": 2,
+          "stableAfterAnnotation": true
+        },
+        "authenticatedCollections": 9,
+        "repeatStable": true
+      }
+    ]
+  }
+}

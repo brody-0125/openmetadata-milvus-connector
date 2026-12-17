@@ -1,0 +1,129 @@
+"""Local, non-interactive entry point. The credential values are never CLI arguments."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import yaml
+
+from .catalog import DEFINITION, Catalog
+from .config import Options
+from .engine import Engine
+from .errors import ConfigurationError, Problem
+from .model import compact, matching
+from .transport import HTTP
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="om-milvus")
+    ap.add_argument(
+        "--config", required=True, type=Path, help="YAML with connector and catalog mappings"
+    )
+    cmds = ap.add_subparsers(dest="command", required=True)
+    cmds.add_parser("init", help="Register custom properties and the CustomDatabase service")
+    cmds.add_parser(
+        "check", help="Test Milvus discovery and one matching detail per DB, without writing"
+    )
+    sync = cmds.add_parser("sync", help="Ingest and verify changes")
+    sync.add_argument(
+        "--approve-table-id",
+        action="append",
+        default=[],
+        help="Explicit catalog UUID, only for configured soft deletion",
+    )
+    search = cmds.add_parser("search", help="Match properties on one vector field in catalog metadata")
+    search.add_argument("--dimension", type=int)
+    for flag in ("vector-type", "metric", "algorithm", "function"):
+        search.add_argument("--" + flag)
+    return ap
+
+
+def load(path: Path) -> tuple[Options, dict]:
+    try:
+        cfg = yaml.safe_load(path.read_text("utf-8"))
+        if not isinstance(cfg, dict) or set(cfg) - {"connector", "catalog"}:
+            raise ConfigurationError("UNKNOWN_SECTION")
+        o = Options.parse(cfg["connector"])
+        c = cfg.get("catalog", {})
+        if (
+            not isinstance(c, dict)
+            or set(c) - {"url", "secure", "ca"}
+            or type(c.get("secure", True)) is not bool
+            or ("ca" in c and (not isinstance(c["ca"], str) or not c["ca"].strip()))
+        ):
+            raise ConfigurationError("INVALID_CATALOG_OPTIONS")
+        return o, c
+    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError):
+        raise ConfigurationError("CONFIGURATION_UNREADABLE") from None
+
+
+def execute(args: argparse.Namespace) -> dict:
+    o, cfg = load(args.config)
+    if args.command == "check":
+        return Engine(o, None).check()
+    if not cfg.get("url"):
+        raise ConfigurationError("MISSING_CATALOG_URL")
+    transport = HTTP(
+        cfg["url"],
+        os.getenv("OM_JWT"),
+        secure=cfg.get("secure", True),
+        ca=cfg.get("ca"),
+        timeout=o.timeout,
+    )
+    cat = Catalog(transport, o.maxRetries)
+    try:
+        if args.command == "init":
+            cat.init(o.service)
+            return {"service": o.service, "status": "READY"}
+        if args.command == "sync":
+            return Engine(o, cat, approved=args.approve_table_id).run()
+        result = []
+        for t in cat.scan(o.service):
+            definition = (t.get("extension") or {}).get(DEFINITION)
+            if not definition:
+                continue
+            d = json.loads(definition)
+            if d.get("instance") != o.instance:
+                continue
+            for v in matching(
+                d,
+                dimension=args.dimension,
+                vector_type=args.vector_type,
+                metric=args.metric,
+                algorithm=args.algorithm,
+                function=args.function,
+            ):
+                result.append(
+                    {
+                        "table": t["fullyQualifiedName"],
+                        "field": v["path"],
+                        "type": v["type"],
+                        "dimension": v.get("dimension"),
+                        "unit": v.get("unit"),
+                    }
+                )
+        return {"matches": result}
+    finally:
+        transport.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        result = execute(args)
+        print(compact(result))
+        return 0 if result.get("status", "SUCCESS") in ("SUCCESS", "READY") else 1
+    except Problem as e:
+        print(compact({"error": e.code, "stage": e.stage}), file=sys.stderr)
+        return 2
+    except Exception:
+        print(compact({"error": "UNEXPECTED_ERROR", "stage": args.command}), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

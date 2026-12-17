@@ -1,0 +1,21 @@
+# Copy to local/connector.yaml. Replace both endpoints and the stable instance ID.
+connector:
+  service: textile_vectors
+  instance: textile_dev_01
+  uri: https://milvus.example.invalid:19530
+  statePath: ./local/checkpoints.sqlite
+  databaseName: default
+  authType: token
+  secure: true
+  maxWorkers: 4
+  timeout: 30
+  maxRetries: 3
+  includePartitionDetails: true
+  tableFilterPattern:
+    includes:
+      - '^loom_20000(_text)?$'
+  markDeletedTables: false
+
+catalog:
+  url: https://metadata.example.invalid/api/v1
+  secure: true

@@ -1,0 +1,89 @@
+# Configuration
+
+## Local development
+
+Copy [the CLI example](../examples/connector.yaml) to an ignored directory and point it at your own endpoints. This minimal configuration assumes an isolated, loopback-only Milvus without authentication. The catalog still requires `OM_JWT`. The URLs here use the products' common local ports. Use the mapped ports of your containers.
+
+~~~yaml
+connector:
+  service: textile_vectors
+  instance: textile_dev_01
+  uri: http://127.0.0.1:19530
+  secure: false
+  authType: none
+  statePath: ./local/checkpoints.sqlite
+  tableFilterPattern:
+    includes: ['^loom_20000(_text)?$']
+catalog:
+  url: http://127.0.0.1:8585/api/v1
+  secure: false
+~~~
+
+Run from the same working directory each time or use an absolute state path. Set up [LoomAtlas](https://github.com/brody-0125/loomatlas) separately to obtain example collections. The loader writes to a development Milvus. This connector never seeds data. An empty match reports `SKIPPED_EMPTY_OR_FILTERED` during `check`.
+
+## Identity, transport and access
+
+| Connector option | Default | Meaning |
+| --- | --- | --- |
+| `uri` | required | Milvus HTTP(S) origin. Supply no credentials, path, query or fragment. |
+| `service` | required | Dedicated OpenMetadata CustomDatabase service. The SDK reads `serviceName`. Dotted service names are quoted in FQNs. |
+| `instance` | required | Stable logical instance identifier, up to 128 letters, digits, dots, underscores or hyphens. Keep it fixed across endpoint changes. |
+| `statePath` | required | Persistent local SQLite path per writer. The parent directory must allow a lock file. |
+| `secure` | true | Require HTTPS. Setting false permits HTTP. HTTPS connections still use TLS. |
+| `authType` | token | `token` uses `MILVUS_TOKEN`. `password` uses `MILVUS_USER` and `MILVUS_PASSWORD`. `none` passes no credentials. |
+| `serverName`, `caPemPath` | unset | Optional TLS server name and trusted CA path. |
+| `clientPemPath`, `clientKeyPath` | unset | Set both for mutual TLS on the Milvus connection. |
+| `databaseName` | default | Initial database, also needed when all databases are requested. |
+| `includeAllDatabases` | false | List databases and create clients bound to individual databases. |
+| `databaseFilterPattern`, `schemaFilterPattern`, `tableFilterPattern` | unset | Each accepts `includes` and `excludes` lists of Python regexes. Excludes win. The only schema name is `default`. |
+| `useFqnForFiltering` | false | Apply regexes to fully qualified names. A table FQN follows `service.database.default.collection`. |
+
+CLI catalog options are `url` ending in `/api/v1`, `secure` (true by default), and optional `ca` naming a trusted CA file. Supply `OM_JWT` through the environment. No secret values belong in the YAML, command arguments, state file or repository. Use an isolated account permitted to list and describe only the intended metadata. Optional operations require the corresponding read privileges. Do not reuse an instance identifier for another cluster.
+
+## Collection policy
+
+| Options | Default | Behavior |
+| --- | --- | --- |
+| `includeIndexes`, `includeScalarIndexes`, `includeJsonIndexes` | true | Collect vector indexes and optionally scalar and JSON indexes. Store an allowlist of parameters. |
+| `includeFunctions`, `includeAliases` | true | Resolve function names and IDs. Verify alias targets. Unresolved functions do not establish field dependencies. |
+| `includePartitions`, `includePartitionDetails` | true, false | Retain an exposed partition count. List names only with both settings enabled. |
+| `maxPartitionsPerCollection` | 1000 | Sort and cap partition names. Preserve total, collected and omitted counts. Zero keeps counts only. |
+| `includeAnalyzerParams` | true | Retain selected analyzer settings and language mappings. |
+| `includeDescriptions`, `includeDefaultValues` | false | Opt in to selected descriptions and scalar defaults. Review the source for sensitive content first. Text screening cannot identify every secret. |
+| `includeStatistics`, `includeLoadState` | false | Store volatile observations locally. Row count is an estimate. A missing value remains unknown. |
+| `verifyCollectionIdentity` | true | Describe a second time and compare structural hashes. Required for deletion. |
+| `maxConsistencyRetries` | 1 | Restart an inconsistent collection read once, or set to 0 to fail immediately. |
+| `maxDefinitionBytes` | 262144 | UTF-8 limit for the JSON definition, minimum 256. Omit partition names first. Hold a table if required details still exceed the limit. |
+| `timeout`, `maxRetries` | 30, 3 | Per-call seconds (1–300) and extra transient read attempts (0–5). A whole workflow has no single deadline here. |
+| `maxWorkers` | 4 | CLI workers per database, 1–16. SDK publication is serial. |
+
+An explicitly disabled optional scope can preserve earlier catalog values for unchanged field identities. Disabled does not erase a previously published description or default. Review older values separately if your data policy changes.
+
+## Registry, tags and lineage
+
+`registryPath` points to a UTF-8 JSON object keyed by table FQN. See [registry.json](../examples/registry.json). Each entry contains an ordered `path` and a `model` or `upstream` table FQN. Optional keys are `provider`, `version`, positive `dimension`, decimal string `fieldId` and `pipeline` (an existing pipeline FQN paired with `upstream`). A registry is an explicit local declaration. Model, dimension or path conflicts produce a warning. Pin `fieldId` when reassigning a path to a newly created field.
+
+`enableAutomaticVectorTags` defaults to false. Pre-create the `MilvusVector` classification and matching tags such as `MilvusVector.FLOAT_VECTOR` before enabling it. Only automated tags in that namespace are recomputed. Manual labels survive.
+
+`enableLineage` defaults to false and requires a registry. The connector resolves and verifies declared table-level upstream edges. It does not infer a pipeline from an embedding name. It does not remove previous edges or overwrite conflicting pipeline assignments.
+
+## OpenMetadata workflow
+
+1. Use a worker with the matching OpenMetadata ingestion SDK and this connector. The tested ingestion package version is 2.0.5.1. Keep the platform's dependency constraints in effect.
+2. Run CLI `init` once for the same service, with permission to register custom properties on the database and table entity types and create the service. Existing incompatible types block registration. Grant the runtime account read access to those types and service plus the catalog read/write access needed for its scope.
+3. Edit a local copy of [workflow.yaml](../examples/workflow.yaml). The SDK `hostPort` ends at `/api`. Keep `connectionOptions` values as strings. Set each filter once, preferably under `sourceConfig.config`. The CLI reads the same options in native YAML types.
+4. Mount the same durable state file for successive runs. Supply Milvus credentials and the catalog JWT in the worker. Run `python examples/run_workflow.py local/workflow.yaml`.
+5. Keep `enable_async_pipeline` false and `bulk_sink_batch_size` 1. A yielded create must be visible when the source resumes. Leave `markDeletedTables`, `markDeletedSchemas`, `markDeletedDatabases` and `overrideMetadata` false. The adapter rejects unsafe overrides.
+
+The CLI owns HTTP sessions. In SDK mode the workflow owns its authenticated catalog client and the sink. SDK initialization and sink behavior have separate transport and timeout policies. The adapter uses the 2.0.5.1 client's version-specific `_request` method for per-call timeouts, raw status handling and a zero SDK retry budget on connector requests. Run the SDK tests when changing ingestion versions.
+
+## Guarded soft deletion
+
+The default `markDeletedTables: false` disables reconciliation. Deletion is limited to the standalone CLI, catalog tables and the exact UUID set approved for the current invocation.
+
+- Set `visibilityKey` to a stable, non-secret version of the read principal and its scope. Change it whenever privileges change. The connector cannot detect every silent permission change.
+- Use an unfiltered, complete view, a fixed `statePath`, `verifyCollectionIdentity: true`, `missingSuccessfulRuns` of at least 2 and an explicit positive `maxDeletesPerRun` (default 0). A changed scope starts a new observation history.
+- Run without approvals first. Review `deletion.tables`, verify the corresponding UUIDs in OpenMetadata and investigate any loss of visibility. Incomplete scans, empty databases, lost database visibility, retries or a rename candidate hold deletion.
+- Pass one `--approve-table-id` per reviewed catalog UUID after `sync`. A missing, extra or over-limit set authorizes no deletion. The connector re-lists the scope, checks individual source absence, verifies the catalog ID and definition digest, requests a non-recursive soft delete, then reads the deleted entity back.
+
+No cross-system transaction exists. Stop competing writers during maintenance. A failure during a batch can leave earlier, already verified soft deletes in place. Inspect the report, the catalog and the journal before resuming. The connector never deletes a Milvus object or hard-deletes a catalog entity.

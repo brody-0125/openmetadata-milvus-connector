@@ -1,0 +1,153 @@
+"""Optional adapter for the official OpenMetadata MetadataWorkflow and metadata-rest sink."""
+
+from __future__ import annotations
+
+import json
+
+from metadata.generated.schema.api.data.createDatabase import CreateDatabaseRequest
+from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
+from metadata.generated.schema.api.data.createTable import CreateTableRequest
+from metadata.ingestion.api.models import Either
+from metadata.ingestion.api.step import WorkflowFatalError
+from metadata.ingestion.api.steps import Source
+
+from .catalog import Catalog
+from .config import Options, as_bool
+from .contracts import Metadata
+from .engine import Engine
+from .errors import CatalogError, ConfigurationError, Problem, http_error
+from .transport import decode_response, transport_error
+
+_REQUESTS = {
+    "databases": CreateDatabaseRequest,
+    "databaseSchemas": CreateDatabaseSchemaRequest,
+    "tables": CreateTableRequest,
+}
+
+
+class SDKTransport:
+    """Keep authentication, certificate handling and token renewal with the installed SDK."""
+
+    def __init__(self, metadata, timeout):
+        self.client = metadata.client
+        self.timeout = timeout
+
+    def request(self, method: str, path: str, data=None) -> Metadata:
+        # 2.0.5.1: high-level get/patch/put do not accept per-call retry overrides.
+        # Keep this version-specific boundary small and fail closed on an incompatible SDK.
+        if method not in {"GET", "PATCH", "PUT"}:
+            raise CatalogError("UNSUPPORTED_WORKFLOW_WRITE")
+        kwargs = {"timeout": self.timeout, "retries": 0, "raw": True}
+        if method == "PATCH":
+            kwargs.update(
+                data=json.dumps(data), headers={"Content-type": "application/json-patch+json"}
+            )
+        elif method == "PUT":
+            kwargs.update(json=data)
+        try:
+            response = self.client._request(method, path, **kwargs)
+            return decode_response(response)
+        except Problem:
+            raise
+        except (AttributeError, TypeError):
+            raise CatalogError("UNSUPPORTED_SDK_TRANSPORT") from None
+        except Exception as exc:
+            status = getattr(exc, "status_code", None) or getattr(
+                getattr(exc, "response", None), "status_code", None
+            )
+            if status:
+                raise http_error(status) from None
+            raise transport_error(exc.__cause__ or exc) from None
+
+
+def _mapping(value) -> Metadata:
+    if value is None:
+        return {}
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json", exclude_none=True)
+    if not isinstance(value, dict):
+        raise ConfigurationError("INVALID_WORKFLOW_MAPPING")
+    return value
+
+
+def workflow_options(config_dict) -> Options:
+    cfg = _mapping(config_dict)
+    connection = _mapping(_mapping(cfg.get("serviceConnection")).get("config"))
+    options = dict(_mapping(connection.get("connectionOptions")))
+    run = _mapping(_mapping(cfg.get("sourceConfig")).get("config"))
+    for key in ("databaseFilterPattern", "schemaFilterPattern", "tableFilterPattern"):
+        # The generated SDK model serializes an omitted side as null.
+        for location in (run, connection):
+            if location.get(key) is None:
+                continue
+            supplied = {k: v for k, v in _mapping(location[key]).items() if v is not None}
+            if not supplied:
+                continue
+            if key in options:
+                raise ConfigurationError("AMBIGUOUS_FILTER")
+            options[key] = supplied
+    if run.get("useFqnForFiltering") is not None:
+        options.setdefault("useFqnForFiltering", run["useFqnForFiltering"])
+    if not cfg.get("serviceName") or (
+        "service" in options and options["service"] != cfg["serviceName"]
+    ):
+        raise ConfigurationError("SERVICE_MISMATCH")
+    options["service"] = cfg["serviceName"]
+    parsed = Options.parse(options)
+    if parsed.markDeletedTables or any(
+        as_bool(run[k])
+        for k in ("markDeletedTables", "markDeletedSchemas", "markDeletedDatabases", "overrideMetadata")
+        if run.get(k) is not None
+    ):
+        raise ConfigurationError("WORKFLOW_DELETION_OR_OVERRIDE_DISABLED")
+    return parsed
+
+
+class MilvusSource(Source):
+    """Configure sourcePythonClass as om_milvus.source.MilvusSource."""
+
+    @classmethod
+    def create(cls, config_dict, metadata, pipeline_name=None, **kwargs):
+        source = cls()
+        source.metadata = metadata
+        source.options = workflow_options(config_dict)
+        source.last_report = None
+        return source
+
+    def _engine(self):
+        return Engine(
+            self.options,
+            Catalog(SDKTransport(self.metadata, self.options.timeout), self.options.maxRetries),
+            workflow=True,
+        )
+
+    def prepare(self):
+        self._engine().catalog.init(self.options.service, register=False)
+
+    def test_connection(self):
+        return self._engine().check()
+
+    def _iter(self):
+        stream = self._engine().stream()
+        try:
+            while True:
+                try:
+                    record = next(stream)
+                except StopIteration as done:
+                    self.last_report = done.value
+                    break
+                try:
+                    request = _REQUESTS[record.kind].model_validate(record.data)
+                except Exception:
+                    raise WorkflowFatalError(
+                        "Milvus metadata is incompatible with this SDK schema"
+                    ) from None
+                yield Either(right=request)
+        finally:
+            stream.close()
+        if self.last_report["status"] != "SUCCESS":
+            code = next(iter(self.last_report["issues"]), {}).get("code", "PARTIAL")
+            raise WorkflowFatalError(f"Milvus ingestion incomplete ({code})")
+
+    def close(self):
+        """The iterator owns Milvus connections. The workflow owns metadata.client."""

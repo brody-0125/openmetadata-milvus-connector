@@ -1,0 +1,212 @@
+"""Single-host run fencing and minimal verified checkpoints, never raw SDK responses."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from .config import Options
+from .contracts import Bundle, Metadata
+from .errors import StateError
+from .model import compact, digest, walk
+
+
+@contextmanager
+def exclusive(path: str):
+    """A process lock fences the full run. A persisted RUNNING marker survives a crash."""
+    try:
+        with _locked_database(path) as connection:
+            yield connection
+    except (OSError, sqlite3.Error):
+        raise StateError("STATE_UNAVAILABLE") from None
+
+
+@contextmanager
+def _locked_database(path: str):
+    root = Path(path).expanduser().resolve()
+    root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(str(root) + ".lock", "a+b") as guard:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                guard.seek(0)
+                msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise StateError("RUN_IN_PROGRESS", "state") from None
+        conn = sqlite3.connect(root, timeout=0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.executescript("""
+            CREATE TABLE IF NOT EXISTS scope (
+              service TEXT PRIMARY KEY, fingerprint TEXT, status TEXT, run TEXT, stamp TEXT
+            );
+            CREATE TABLE IF NOT EXISTS inventory (
+              service TEXT, db TEXT, PRIMARY KEY(service,db)
+            );
+            CREATE TABLE IF NOT EXISTS asset (
+              service TEXT, db TEXT, name TEXT, cid TEXT, tid TEXT, checksum TEXT, observed TEXT,
+              missing INTEGER DEFAULT 0, run TEXT, PRIMARY KEY(service,db,name)
+            );
+            CREATE INDEX IF NOT EXISTS by_cid ON asset(service,db,cid);
+            CREATE TABLE IF NOT EXISTS alias (
+              service TEXT, db TEXT, name TEXT, cid TEXT, PRIMARY KEY(service,db,name)
+            );
+            CREATE TABLE IF NOT EXISTS events (
+              service TEXT, run TEXT, stamp TEXT, db TEXT, name TEXT, kind TEXT, payload TEXT
+            );
+            """)
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+
+class Journal:
+    def __init__(self, conn: sqlite3.Connection, o: Options, report: Metadata):
+        self.c, self.o, self.report = conn, o, report
+        self.s, self.run, self.when = o.service, report["runId"], report["startedAt"]
+        prior = self.c.execute("SELECT * FROM scope WHERE service=?", (self.s,)).fetchone()
+        self.fingerprint = digest(
+            [
+                o.instance,
+                o.uri,
+                o.databaseName,
+                o.includeAllDatabases,
+                o.authType,
+                o.visibilityKey,
+                o.tableFilterPattern,
+                o.schemaFilterPattern,
+                o.databaseFilterPattern,
+                o.useFqnForFiltering,
+                o.markDeletedTables,
+                o.maxDeletesPerRun,
+                o.missingSuccessfulRuns,
+            ]
+        )
+        self.same = bool(
+            prior and prior["fingerprint"] == self.fingerprint and prior["status"] == "SUCCESS"
+        )
+        if not self.same:
+            self.reset_absences()
+        self.c.execute(
+            "INSERT OR REPLACE INTO scope VALUES (?,?,?,?,?)",
+            (self.s, self.fingerprint, "RUNNING", self.run, self.when),
+        )
+        self.c.commit()
+        self.aliases = {}
+        self.moved = set()
+
+    def reset_absences(self) -> None:
+        self.c.execute("UPDATE asset SET missing=0 WHERE service=?", (self.s,))
+
+    def missing_databases(self, databases: set[str]) -> set[str]:
+        """An empty DB has no assets, so keep its existence independently."""
+        known = {
+            r[0]
+            for r in self.c.execute(
+                "SELECT db FROM inventory WHERE service=? UNION SELECT db FROM asset WHERE service=?",
+                (self.s, self.s),
+            )
+        }
+        self.c.executemany(
+            "INSERT OR IGNORE INTO inventory VALUES(?,?)", [(self.s, db) for db in databases]
+        )
+        return known - databases
+
+    def row(self, db: str, name: str) -> sqlite3.Row | None:
+        return self.c.execute(
+            "SELECT * FROM asset WHERE service=? AND db=? AND name=?", (self.s, db, name)
+        ).fetchone()
+
+    def event(self, db, name, kind, **info):
+        self.c.execute(
+            "INSERT INTO events VALUES(?,?,?,?,?,?,?)",
+            (self.s, self.run, self.when, db, name, kind, compact(info)),
+        )
+        self.report["events"][kind] = self.report["events"].get(kind, 0) + 1
+
+    def verify_identity(self, db: str, name: str, cid: str, old: Metadata | None) -> None:
+        row = self.row(db, name)
+        if row and (cid != row["cid"] or not old or old["id"] != row["tid"] or old.get("deleted")):
+            raise StateError("IDENTITY_CONFLICT", "identity")
+        prior = self.c.execute(
+            "SELECT name FROM asset WHERE service=? AND db=? AND cid=? AND name<>?",
+            (self.s, db, cid, name),
+        ).fetchone()
+        if prior:
+            self.moved.add((db, prior["name"]))
+            self.event(db, name, "RENAME_CANDIDATE", former=prior["name"], collectionId=cid)
+
+    def success(self, b: Bundle, table: Metadata, prev: Metadata) -> None:
+        d = b.data
+        db, name, cid = d["database"], d["collection"], d["id"]
+        observed = {**b.observed, "observedAt": self.when}
+        self.c.execute(
+            "INSERT OR REPLACE INTO asset VALUES (?,?,?,?,?,?,?,0,?)",
+            (self.s, db, name, cid, table["id"], digest(d), compact(observed), self.run),
+        )
+        before = {tuple(f["path"]): f["id"] for f in walk(prev.get("fields", []))}
+        for f in walk(d["fields"]):
+            was = before.get(tuple(f["path"]))
+            if was and was != f["id"]:
+                self.event(db, name, "FIELD_RECREATED", path=f["path"], old=was, new=f["id"])
+        if self.o.includeAliases:
+            seen = self.aliases.setdefault(db, {})
+            for a in d.get("aliases", []):
+                if a in seen and seen[a] != cid:
+                    raise StateError("AMBIGUOUS_ALIAS", "aliases")
+                seen[a] = cid
+
+    def aliases_confirmed(self, db, names):
+        old = {
+            r["name"]: r["cid"]
+            for r in self.c.execute("SELECT name,cid FROM alias WHERE service=? AND db=?", (self.s, db))
+        }
+        for key, cid in names.items():
+            if key not in old:
+                self.event(db, key, "ALIAS_CREATED", current=cid)
+            elif old[key] != cid:
+                self.event(db, key, "ALIAS_RETARGETED", previous=old[key], current=cid)
+            self.c.execute("INSERT OR REPLACE INTO alias VALUES(?,?,?,?)", (self.s, db, key, cid))
+        for a in old.keys() - names.keys():
+            self.event(db, a, "ALIAS_REMOVED", previous=old[a])
+            self.c.execute("DELETE FROM alias WHERE service=? AND db=? AND name=?", (self.s, db, a))
+
+    def absences(self, db: str) -> list[Metadata]:
+        rows = self.c.execute(
+            "SELECT * FROM asset WHERE service=? AND db=? AND run<>?", (self.s, db, self.run)
+        ).fetchall()
+        candidates = []
+        for row in rows:
+            if (db, row["name"]) in self.moved:
+                continue
+            count = row["missing"] + 1
+            self.c.execute(
+                "UPDATE asset SET missing=? WHERE service=? AND db=? AND name=?",
+                (count, self.s, db, row["name"]),
+            )
+            if count >= self.o.missingSuccessfulRuns:
+                candidates.append(dict(row))
+        return candidates
+
+    def soft_deleted(self, asset: Metadata) -> None:
+        self.c.execute(
+            "DELETE FROM asset WHERE service=? AND db=? AND name=? AND tid=?",
+            (self.s, asset["db"], asset["name"], asset["tid"]),
+        )
+        self.event(asset["db"], asset["name"], "SOFT_DELETED", collectionId=asset["cid"])
+
+    def finish(self, status: str) -> None:
+        if status != "SUCCESS":
+            self.reset_absences()
+        self.c.execute(
+            "UPDATE scope SET status=? WHERE service=? AND run=?", (status, self.s, self.run)
+        )
+        self.c.commit()
