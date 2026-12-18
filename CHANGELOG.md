@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.
 
+- Report invalid or unsupported managed definition formats when searching catalog vectors.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
