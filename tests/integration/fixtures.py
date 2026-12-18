@@ -18,6 +18,7 @@ def temporary_collections(o, prefix):
             schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
             schema.add_field("id", DataType.INT64, is_primary=True)
             schema.add_field("pattern", DataType.FLOAT_VECTOR, dim=16)
+            owned[name] = None
             client.create_collection(name, schema=schema, timeout=15)
             owned[name] = client.describe_collection(name, timeout=15)["collection_id"]
         yield list(owned)
@@ -25,6 +26,9 @@ def temporary_collections(o, prefix):
         failures = []
         try:
             for name, cid in owned.items():
+                if cid is None:
+                    failures.append(name + " (unconfirmed identity, check manually)")
+                    continue
                 try:
                     if client.describe_collection(name, timeout=15)["collection_id"] != cid:
                         failures.append(name + " (identity changed)")

@@ -120,6 +120,7 @@ start a new inventory for the new scope. A missing database never authorizes del
 The default `markDeletedTables: false` disables reconciliation. Deletion is limited to the standalone CLI, catalog tables and the exact UUID set approved for the current invocation.
 
 - Set `visibilityKey` to a stable, non-secret version of the read principal and its scope. Change it whenever privileges change. The connector cannot detect every silent permission change.
+- Omit all three CLI filter mappings for deletion. Explicit `{}` and `{includes: [], excludes: []}` still hold deletion as `SCOPE_UNCERTAIN`, even though they match every asset for discovery and visibility checks.
 - Use an unfiltered, complete view, a fixed `statePath`, `verifyCollectionIdentity: true`, `missingSuccessfulRuns` of at least 2 and an explicit positive `maxDeletesPerRun` (default 0). A changed scope starts a new observation history.
 - Run without approvals first. Review `deletion.tables`, verify the corresponding UUIDs in OpenMetadata and investigate any loss of visibility. Incomplete scans, empty databases, lost database visibility, retries or a rename candidate hold deletion.
 - The report shows the exact candidate count and up to 100 names, bounded further by a positive cap. When `deletion.truncated` is true, use `sync --candidate-report review.jsonl` without approvals to export every eligible FQN and ID. Use a fresh filename and only trust the file after a successful run. The review run never authorizes a deletion.
@@ -127,7 +128,7 @@ The default `markDeletedTables: false` disables reconciliation. Deletion is limi
 - Pass one `--approve-table-id` per reviewed catalog UUID after `sync`. A missing, extra or over-limit set authorizes no deletion. The connector re-lists the scope, checks individual source absence, verifies the catalog ID and definition digest, requests a non-recursive soft delete, then reads the deleted entity back.
 
 The connector commits the reviewed target identity before each DELETE. If a response is lost,
-the next complete run with the same binding and deletion settings reads the UUID including
+the next run with verified service ownership and the same binding and deletion settings reads the UUID including
 deleted entities. A matching tombstone retires its journal entry once. A matching active table
 starts a fresh absence streak. An uncertain or mismatched result blocks reconciliation and
 requires investigation. Recovery never replays the previous DELETE.

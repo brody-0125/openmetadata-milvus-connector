@@ -1,9 +1,7 @@
 """Disconnect a real Milvus client at the last preflight. Only the fake catalog sees DELETE."""
 
 import os
-import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 import pytest
@@ -74,10 +72,6 @@ def test_disconnect_at_last_absence_check(proxy, tmp_path, retries):
     tid = catalog.table(absent)["id"]
     injected = False
 
-    def reconnect():
-        time.sleep(0.08)
-        enable(True)
-
     def fault_factory(**params):
         client = MilvusClient(**params)
         check = client.has_collection
@@ -89,12 +83,11 @@ def test_disconnect_at_last_absence_check(proxy, tmp_path, retries):
                 return check(**kwargs)
             injected = True
             enable(False)
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                restoring = pool.submit(reconnect)
-                try:
-                    return check(**kwargs)
-                finally:
-                    restoring.result(timeout=8)
+            # Keep the proxy down for exactly one call, even on a slow worker.
+            try:
+                return check(**kwargs)
+            finally:
+                enable(True)
 
         client.has_collection = interrupt
         return client

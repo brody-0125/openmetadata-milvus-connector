@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from itertools import groupby
 from urllib.parse import quote
 
 from .catalog import Catalog, fqn, previous
@@ -43,12 +44,11 @@ class Reconciler:
                 if set(names(reader.call("list_collections"))) != seen:
                     raise IncompleteMetadata("SCOPE_CHANGED", "deletion")
 
-    def _preflight(self, target: Metadata) -> None:
+    def _preflight(self, target: Metadata, reader: Reader) -> None:
         o = self.journal.o
         db, name = target["db"], target["name"]
-        with self.reader_for(db) as reader:
-            if reader.call("has_collection", collection_name=name) is not False:
-                raise IncompleteMetadata("REAPPEARED", "deletion")
+        if reader.call("has_collection", collection_name=name) is not False:
+            raise IncompleteMetadata("REAPPEARED", "deletion")
         old = self.catalog.read(fqn(o.service, db, "default", name))
         definition = previous(old, o.instance, db, name)
         if (
@@ -108,9 +108,9 @@ class Reconciler:
             or not o.visibilityKey
             or not scopes
             or journal.moved
-            or o.tableFilterPattern
-            or o.databaseFilterPattern
-            or o.schemaFilterPattern
+            or o.tableFilterPattern is not None
+            or o.databaseFilterPattern is not None
+            or o.schemaFilterPattern is not None
         ):
             return self._hold("SCOPE_UNCERTAIN")
         if self.unstable():
@@ -147,8 +147,11 @@ class Reconciler:
         if not exact or remaining:
             out["reason"] = "APPROVAL_REQUIRED"
             return
-        for target in self._candidates(scopes):
-            self._preflight(target)
+        # SQL pages are already grouped by database. Each group shares one dedicated reader.
+        for db, targets in groupby(self._candidates(scopes), key=lambda row: row["db"]):
+            with self.reader_for(db) as reader:
+                for target in targets:
+                    self._preflight(target, reader)
         for target in self._candidates(scopes):
             if self.unstable():
                 return self._hold("UNSTABLE_READS")

@@ -300,18 +300,33 @@ class Catalog:
         return actual
 
     def _pages(self, base: str) -> Iterator[Metadata]:
-        seen = set()
+        seen: set[str] = set()
+        received = expected = 0
         path = base
         while True:
             page = self.request("GET", path)
             if not isinstance(page, dict) or not isinstance(page.get("data"), list):
                 raise CatalogError("INVALID_PAGE")
+            paging = page.get("paging", {})
+            if not isinstance(paging, dict):
+                raise CatalogError("INVALID_PAGE")
+            after = paging.get("after")
+            if after is not None and not isinstance(after, str):
+                raise CatalogError("INVALID_PAGE")
+            if after and after in seen:
+                raise CatalogError("PAGING_CYCLE")
+            total = paging.get("total")
+            if total is not None:
+                if type(total) is not int or total < 0:
+                    raise CatalogError("INVALID_PAGE")
+                expected = max(expected, total)
+            received += len(page["data"])
+            if not after and received < expected:
+                raise CatalogError("INCOMPLETE_PAGE")
+            # A limited search can stop mid-page. Validate the continuation before any yield.
             yield from page["data"]
-            after = page.get("paging", {}).get("after")
             if not after:
                 return
-            if not isinstance(after, str) or after in seen:
-                raise CatalogError("PAGING_CYCLE")
             seen.add(after)
             path = base + "&after=" + quote(after, safe="")
 
