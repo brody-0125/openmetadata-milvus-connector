@@ -114,7 +114,9 @@ def test_workflow_reports_a_missing_empty_database(tmp_path, api, directory, mon
     directory.databases["other"] = {}
     assert collect(source(cfg, api), api)["status"] == "SUCCESS"
     del directory.databases["other"]
+    cfg["source"]["sourceConfig"]["config"]["tableFilterPattern"] = {"includes": [], "excludes": []}
     reader = source(cfg, api)
+    assert not reader.options.filtered
     with pytest.raises(WorkflowFatalError):
         collect(reader, api)
     assert reader.last_report["unknownDatabases"] == ["other"]

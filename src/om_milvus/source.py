@@ -21,7 +21,7 @@ from metadata.utils.filters import filter_by_database, filter_by_schema, filter_
 from metadata.utils.logger import ingestion_logger
 
 from .catalog import Catalog
-from .config import Options, as_bool
+from .config import Options, as_bool, parse_filter
 from .contracts import SOURCE_CLASS, Metadata
 from .engine import Engine
 from .errors import CatalogError, ConfigurationError, Problem, http_error
@@ -123,12 +123,15 @@ def workflow_options(config_dict: SourceConfig | Metadata) -> Options:
     if not as_bool(run.get("includeTags", True)):
         options["enableAutomaticVectorTags"] = False
     for key in ("databaseFilterPattern", "schemaFilterPattern", "tableFilterPattern"):
+        configured = parse_filter(options.get(key))
+        if not configured or not any(configured.values()):
+            options.pop(key, None)
         # The generated SDK model serializes an omitted side as null.
         for location in (run, connection):
             if location.get(key) is None:
                 continue
-            supplied = {k: v for k, v in _mapping(location[key]).items() if v is not None}
-            if not supplied:
+            supplied = parse_filter({k: v for k, v in _mapping(location[key]).items() if v is not None})
+            if not supplied or not any(supplied.values()):
                 continue
             if key in options:
                 raise ConfigurationError("AMBIGUOUS_FILTER")
@@ -197,16 +200,18 @@ class MilvusSource(Source):
             codes = issue["code"]
             reason = ", ".join(codes) if isinstance(codes, list) else codes
             yield Either(
+                right=None,
                 left=StackTraceError(
                     name=key, error=f"{key} [{issue['stage']}] {reason}", stackTrace=None
-                )
+                ),
             )
         omitted = report["issueCount"] - len(report["issues"])
         if omitted:
             yield Either(
+                right=None,
                 left=StackTraceError(
                     name=report["service"], error=f"Additional failures: {omitted}", stackTrace=None
-                )
+                ),
             )
 
     def _iter(self) -> Iterator[Either[CreateRequest]]:
@@ -224,7 +229,7 @@ class MilvusSource(Source):
                     raise WorkflowFatalError(
                         "Milvus metadata is incompatible with this SDK schema"
                     ) from None
-                yield Either(right=request)
+                yield Either(left=None, right=request)
         finally:
             stream.close()
         if self.last_report is None:

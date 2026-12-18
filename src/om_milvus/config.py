@@ -57,6 +57,26 @@ def as_bool(value: Any) -> bool:
     raise ConfigurationError("INVALID_BOOLEAN")
 
 
+def parse_filter(value: Any) -> dict[str, list[str]] | None:
+    try:
+        if isinstance(value, str):
+            value = json.loads(value)
+        if value is None:
+            return None
+        if not isinstance(value, dict) or set(value) - {"includes", "excludes"}:
+            raise ValueError
+        for patterns in value.values():
+            if not isinstance(patterns, list):
+                raise ValueError
+            for pattern in patterns:
+                if not isinstance(pattern, str) or len(pattern) > 512:
+                    raise ValueError
+                re.compile(pattern)
+        return value
+    except (ValueError, re.error, TypeError, RecursionError):
+        raise ConfigurationError("INVALID_FILTER") from None
+
+
 @dataclass(frozen=True)
 class Options:
     uri: str
@@ -117,21 +137,7 @@ class Options:
                     raise ConfigurationError("INVALID_NUMBER")
                 value = int(value)
             elif name.endswith("FilterPattern"):
-                try:
-                    if isinstance(value, str):
-                        value = json.loads(value)
-                    if value is not None:
-                        if not isinstance(value, dict) or set(value) - {"includes", "excludes"}:
-                            raise ValueError
-                        for pats in value.values():
-                            if not isinstance(pats, list):
-                                raise ValueError
-                            for pat in pats:
-                                if not isinstance(pat, str) or len(pat) > 512:
-                                    raise ValueError
-                                re.compile(pat)
-                except (ValueError, re.error, TypeError, RecursionError):
-                    raise ConfigurationError("INVALID_FILTER") from None
+                value = parse_filter(value)
             elif not isinstance(value, str):
                 raise ConfigurationError("INVALID_STRING")
             opts[name] = value
@@ -206,6 +212,17 @@ class Options:
             if value:
                 params[key] = value
         return params
+
+    @property
+    def filtered(self) -> bool:
+        return any(
+            any((pattern or {}).values())
+            for pattern in (
+                self.databaseFilterPattern,
+                self.schemaFilterPattern,
+                self.tableFilterPattern,
+            )
+        )
 
     def allowed(self, key: str, name: str, fqn: str) -> bool:
         patterns = getattr(self, key + "FilterPattern") or {}

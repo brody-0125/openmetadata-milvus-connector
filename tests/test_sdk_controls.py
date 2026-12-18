@@ -129,3 +129,20 @@ def test_exclusions_prevent_any_detail_read(workflow, directory, api):
     report = collect(source(workflow, api), api)
     assert report["excluded"] == 3 and report["succeeded"] == 1
     assert set(directory.detail) == {("default", "LOOM_A")}
+
+
+@pytest.mark.parametrize("empty_in", ["pipeline", "options"])
+def test_empty_pattern_can_coexist_with_one_active_pattern(workflow, api, empty_in):
+    import json
+
+    from .sdk_support import source
+
+    empty, active = {"includes": [], "excludes": []}, {"includes": ["^loom_"]}
+    cfg = workflow["source"]
+    cfg["sourceConfig"]["config"]["tableFilterPattern"] = empty if empty_in == "pipeline" else active
+    cfg["serviceConnection"]["config"]["connectionOptions"]["tableFilterPattern"] = json.dumps(
+        active if empty_in == "pipeline" else empty
+    )
+    opts = source(workflow, api).options
+    assert opts.filtered and opts.allowed("table", "LOOM_A", "x")
+    assert not opts.allowed("table", "fabric", "x")

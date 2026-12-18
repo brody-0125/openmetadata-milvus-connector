@@ -109,6 +109,10 @@ jobs:
           cd "$smoke"
           python -m pytest -q -ra tests/test_workflow_sdk.py tests/test_sdk_*.py --junitxml=sdk.xml
           python "$GITHUB_WORKSPACE/.github/scripts/check_sdk_tests.py" sdk.xml
+      - name: Check request and diagnostic types against the installed SDK
+        run: |
+          python -m pip install "mypy>=1.15,<2"
+          python -m mypy --config-file .github/scripts/sdk_mypy.ini src/om_milvus/source.py tests/typing_sdk.py
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'

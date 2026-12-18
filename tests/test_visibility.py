@@ -4,6 +4,7 @@ import pytest
 
 from om_milvus.catalog import Catalog
 from om_milvus.engine import Engine
+from om_milvus.errors import IncompleteMetadata
 
 from .fakes import collection
 
@@ -43,3 +44,35 @@ def test_empty_and_filtered_discovery_do_not_advance_full_inventory(options, dir
     report = Engine(o, Catalog(api), factory=directory.factory).run()
     assert report["unknownDatabases"] == ["default"] and report["status"] == "FAILED"
     assert not report["deletion"]["deleted"]
+
+
+@pytest.mark.parametrize("key", ["databaseFilterPattern", "schemaFilterPattern", "tableFilterPattern"])
+def test_inactive_patterns_do_not_bypass_visibility(options, directory, api, key):
+    full = replace(options, includeAllDatabases=True, markDeletedTables=True, visibilityKey="id")
+    directory.databases["second"] = {}
+    assert Engine(full, Catalog(api), factory=directory.factory).run()["status"] == "SUCCESS"
+    directory.databases.pop("second")
+    empty = replace(full, **{key: {"includes": [], "excludes": []}})
+    result = Engine(empty, Catalog(api), factory=directory.factory).run()
+    assert result["unknownDatabases"] == ["second"] and not result["deletion"]["deleted"]
+    assert result["status"] != "SUCCESS"
+
+
+def test_check_empty_inventory_and_scoped_error(options, directory):
+    o = replace(options, includeAllDatabases=True)
+    directory.databases.clear()
+    with pytest.raises(IncompleteMetadata, match="EMPTY_DATABASE_INVENTORY"):
+        Engine(o, None, factory=directory.factory).check()
+    directory.databases["default"] = {}
+    assert Engine(o, None, factory=directory.factory).check()["checks"][0]["collections"] == 0
+    directory.databases["default"]["fabric"] = collection()
+
+    def deny(action, db, params):
+        if action == "list_indexes":
+            raise PermissionError("private")
+
+    directory.before = deny
+    with pytest.raises(IncompleteMetadata, match="indexes/ACCESS_DENIED") as err:
+        Engine(o, None, factory=directory.factory).check()
+    assert "private" not in str(err.value)
+    directory.assert_closed()

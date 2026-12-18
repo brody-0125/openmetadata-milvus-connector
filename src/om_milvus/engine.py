@@ -78,7 +78,10 @@ class Engine:
 
     def check(self) -> Metadata:
         checks = []
-        for db in self.databases():
+        databases = self.databases()
+        if self.o.includeAllDatabases and not self.o.filtered and not databases:
+            raise IncompleteMetadata("EMPTY_DATABASE_INVENTORY", "discovery")
+        for db in databases:
             if not self.selected(db):
                 continue
             with self.reader(db) as client:
@@ -86,7 +89,8 @@ class Engine:
                 if matched:
                     detail = extract(client, matched[0], {})
                     if detail.partial:
-                        raise IncompleteMetadata("INCOMPLETE_DETAIL", "test_connection")
+                        failed = next((w for w in detail.warnings if "/" in w), "INCOMPLETE_DETAIL")
+                        raise IncompleteMetadata(failed, "test_connection")
                 checks.append(
                     {
                         "database": db,
@@ -160,9 +164,7 @@ class Engine:
         )
         recovered = reconciler.recover()
         databases = self.databases()
-        full_inventory = o.includeAllDatabases and not any(
-            (o.databaseFilterPattern, o.tableFilterPattern, o.schemaFilterPattern)
-        )
+        full_inventory = o.includeAllDatabases and not o.filtered
         context = self.journal.visibility_context(service_id)
         if full_inventory:
             missing = sorted(self.journal.missing_databases(context, set(databases)))
@@ -182,9 +184,7 @@ class Engine:
         if self.outcome.complete and not self.meter.open and not self.meter.close_failures:
             if full_inventory and not self._unstable():
                 self.journal.confirm_databases(context, databases)
-            if o.includeAliases and not any(
-                (o.databaseFilterPattern, o.tableFilterPattern, o.schemaFilterPattern)
-            ):
+            if o.includeAliases and not o.filtered:
                 for db, seen in self.journal.aliases.items():
                     self.journal.aliases_confirmed(db, seen)
             if not recovered:
