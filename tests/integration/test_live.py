@@ -17,6 +17,7 @@ from om_milvus.engine import Engine
 from om_milvus.errors import CatalogError
 from om_milvus.state import exclusive
 from om_milvus.transport import HTTP
+from tests.integration.fixtures import temporary_collections
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("OM_MILVUS_INTEGRATION") != "1",
@@ -61,36 +62,9 @@ def sandbox(tmp_path):
 
 @pytest.fixture
 def collections(sandbox):
-    from pymilvus import DataType, MilvusClient
-
     o, _ = sandbox
-    client = MilvusClient(**o.connection(o.databaseName))
-    owned = {}
-    try:
-        for suffix in ("_retry", "_sdk"):
-            name = o.service + suffix
-            assert not client.has_collection(name, timeout=15)
-            schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
-            schema.add_field("id", DataType.INT64, is_primary=True)
-            schema.add_field("pattern", DataType.FLOAT_VECTOR, dim=16)
-            client.create_collection(name, schema=schema, timeout=15)
-            owned[name] = client.describe_collection(name, timeout=15)["collection_id"]
-        yield list(owned)
-    finally:
-        failures = []
-        try:
-            for name, cid in owned.items():
-                try:
-                    if client.describe_collection(name, timeout=15)["collection_id"] != cid:
-                        failures.append(name + " (identity changed)")
-                        continue
-                    client.drop_collection(name, timeout=15)
-                except Exception as error:
-                    failures.append(f"{name} ({type(error).__name__})")
-        finally:
-            client.close()
-        if failures:
-            pytest.fail("Collection cleanup failed for " + ", ".join(failures))
+    with temporary_collections(o, o.service) as names:
+        yield names
 
 
 def _workflow(o, names):
