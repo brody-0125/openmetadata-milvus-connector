@@ -114,3 +114,26 @@ def test_review_file_is_complete_and_cannot_approve_or_overwrite(
     assert cli.main(args) == 2
     assert cli.main([*args, "--approve-table-id", "not-authorized"]) == 2
     assert not any(m == "DELETE" for m, _ in api.writes)
+
+
+@pytest.mark.parametrize("suffix", ["catalog: {}\n", "  timeout: 20\n"])
+def test_duplicate_configuration_key_fails_before_source_access(suffix, monkeypatch, config, capsys):
+    path = cli.Path(config[1])
+    if suffix.startswith(" "):
+        value = path.read_text()
+        path.write_text(value.replace("  timeout: 30\n", "  timeout: 30\n" + suffix))
+    else:
+        path.write_text(path.read_text() + suffix)
+    accesses = []
+    monkeypatch.setattr(cli, "Engine", lambda *args: accesses.append(args))
+    assert cli.main([*config, "check"]) == 2
+    assert not accesses
+    assert json.loads(capsys.readouterr().err)["error"] == "DUPLICATE_CONFIGURATION_KEY"
+
+
+def test_configuration_preserves_explicit_yaml_merge_override(config):
+    path = cli.Path(config[1])
+    body = path.read_text().replace("  timeout: 30\n", "  <<: {timeout: 10}\n  timeout: 20\n")
+    path.write_text(body)
+    options, _ = cli.load(path)
+    assert options.timeout == 20
