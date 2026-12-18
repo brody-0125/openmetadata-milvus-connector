@@ -62,7 +62,7 @@ python examples/run_workflow.py local/workflow.yaml
 
 필수 상세 조회가 불완전하면 해당 테이블의 마지막 확인값을 유지합니다. 이름이 같아도 컬렉션 ID가 다르면 갱신을 중단합니다. 수동 설명이나 태그가 있는 필드가 재생성된 경우에는 기존 정보를 새 필드로 옮기기 전에 운영자 확인이 필요합니다. 자동 삭제는 기본으로 꺼져 있습니다. CLI의 [삭제 조건](docs/configuration.md#guarded-soft-deletion)과 [상태 복구 절차](docs/architecture.md#recovery)를 확인하세요.
 
-OpenMetadata 2.0.5, 수집 SDK 2.0.5.1, PyMilvus 2.6.19, Milvus 단독 서버 2.6.17과 2.5.27에서 확인했습니다. [검증 기록](docs/validation.md)은 리팩터링 전의 장시간 시험과 이후 기능 확인을 구분합니다.
+OpenMetadata 2.1.2와 2.0.5에 각각 대응하는 수집 SDK를 설치하고 PyMilvus 2.6.19로 Milvus 단독 서버 2.6.17과 2.5.27에 연결해 네 조합을 확인했습니다. [검증 기록](docs/validation.md)은 리팩터링 전의 장시간 시험과 이후 기능 확인을 구분합니다.
 
 커넥터에는 [Apache 2.0](LICENSE)을 적용합니다. 직물 디자인을 주제로 독립 합성한 [LoomAtlas](https://github.com/brody-0125/loomatlas)는 별도 저장소에서 CC0 1.0으로 배포합니다.
 
