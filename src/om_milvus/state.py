@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from .config import Options
 from .contracts import Bundle, Metadata
@@ -15,7 +16,7 @@ from .model import compact, digest, walk
 
 
 @contextmanager
-def exclusive(path: str):
+def exclusive(path: str) -> Iterator[sqlite3.Connection]:
     """A process lock fences the full run. A persisted RUNNING marker survives a crash."""
     try:
         with _locked_database(path) as connection:
@@ -25,12 +26,12 @@ def exclusive(path: str):
 
 
 @contextmanager
-def _locked_database(path: str):
+def _locked_database(path: str) -> Iterator[sqlite3.Connection]:
     root = Path(path).expanduser().resolve()
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(str(root) + ".lock", "a+b") as guard:
         try:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 guard.seek(0)
@@ -96,7 +97,7 @@ def _locked_database(path: str):
 
 
 class Journal:
-    def __init__(self, conn: sqlite3.Connection, o: Options, report: Metadata):
+    def __init__(self, conn: sqlite3.Connection, o: Options, report: Metadata) -> None:
         self.c, self.o, self.report = conn, o, report
         self.s, self.run, self.when = o.service, report["runId"], report["startedAt"]
         prior = self.c.execute("SELECT * FROM scope WHERE service=?", (self.s,)).fetchone()
@@ -127,8 +128,8 @@ class Journal:
             (self.s, self.fingerprint, "RUNNING", self.run, self.when),
         )
         self.c.commit()
-        self.aliases = {}
-        self.moved = set()
+        self.aliases: dict[str, dict[str, str]] = {}
+        self.moved: set[tuple[str, str]] = set()
 
     def reset_absences(self) -> None:
         self.c.execute("UPDATE asset SET missing=0 WHERE service=?", (self.s,))
@@ -164,7 +165,7 @@ class Journal:
             "SELECT * FROM asset WHERE service=? AND db=? AND name=?", (self.s, db, name)
         ).fetchone()
 
-    def event(self, db, name, kind, **info):
+    def event(self, db: str, name: str, kind: str, **info: Any) -> None:
         self.c.execute(
             "INSERT INTO events VALUES(?,?,?,?,?,?,?)",
             (self.s, self.run, self.when, db, name, kind, compact(info)),
@@ -220,7 +221,7 @@ class Journal:
                     raise StateError("AMBIGUOUS_ALIAS", "aliases")
                 seen[a] = cid
 
-    def aliases_confirmed(self, db, names):
+    def aliases_confirmed(self, db: str, names: dict[str, str]) -> None:
         old = {
             r["name"]: r["cid"]
             for r in self.c.execute("SELECT name,cid FROM alias WHERE service=? AND db=?", (self.s, db))

@@ -6,12 +6,12 @@ import importlib.metadata
 import logging
 import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar, overload
 
 from .config import Options
-from .contracts import ALLOWED_READS, ClientFactory, MilvusClientHandle, ReadAction
+from .contracts import ALLOWED_READS, ClientFactory, Metadata, MilvusClientHandle, ReadAction
 from .errors import SourceError, source_error
 from .retry import read_with_retry
 from .rpc import observe_attempts
@@ -20,11 +20,11 @@ T = TypeVar("T")
 
 
 @contextmanager
-def _quiet_request():
+def _quiet_request() -> Iterator[None]:
     """PyMilvus can log the raw exception. Suppress only this thread during its call."""
     thread = threading.get_ident()
 
-    def other_thread(record):
+    def other_thread(record: logging.LogRecord) -> bool:
         return record.thread != thread
 
     loggers = [
@@ -48,16 +48,16 @@ def _quiet_request():
             logger.removeFilter(other_thread)
 
 
-def client_factory(**kw) -> MilvusClientHandle:
+def client_factory(**kw: Any) -> MilvusClientHandle:
     from pymilvus import MilvusClient
 
     return MilvusClient(**kw)
 
 
 class Meter:
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.calls = Counter()
+        self.calls: Counter[str] = Counter()
         self.retries = 0
         self.open = 0
         self.close_failures = 0
@@ -88,14 +88,54 @@ class Meter:
 
 
 class Reader:
-    def __init__(self, o: Options, db: str, meter: Meter, factory: ClientFactory = client_factory):
+    def __init__(
+        self, o: Options, db: str, meter: Meter, factory: ClientFactory = client_factory
+    ) -> None:
         self.o, self.db, self.meter = o, db, meter
         params = o.connection(db)
         self._client: MilvusClientHandle | None = meter.execute(o, "connect", lambda: factory(**params))
         with meter.lock:
             meter.open += 1
 
-    def call(self, action: ReadAction, **kw) -> Any:
+    @overload
+    def call(self, action: Literal["get_server_version"]) -> str | Metadata: ...
+
+    @overload
+    def call(self, action: Literal["list_databases", "list_collections"]) -> list[str]: ...
+
+    @overload
+    def call(self, action: Literal["describe_database"], *, db_name: str) -> Metadata: ...
+
+    @overload
+    def call(
+        self,
+        action: Literal["describe_collection", "get_collection_stats", "get_load_state"],
+        *,
+        collection_name: str,
+    ) -> Metadata: ...
+
+    @overload
+    def call(
+        self, action: Literal["list_indexes", "list_partitions"], *, collection_name: str
+    ) -> list[str]: ...
+
+    @overload
+    def call(
+        self, action: Literal["describe_index"], *, collection_name: str, index_name: str
+    ) -> Metadata: ...
+
+    @overload
+    def call(
+        self, action: Literal["list_aliases"], *, collection_name: str
+    ) -> Metadata | list[str]: ...
+
+    @overload
+    def call(self, action: Literal["describe_alias"], *, alias: str) -> Metadata: ...
+
+    @overload
+    def call(self, action: Literal["has_collection"], *, collection_name: str) -> bool: ...
+
+    def call(self, action: ReadAction, **kw: Any) -> Any:
         if self._client is None:
             raise SourceError("READER_CLOSED")
         if action not in ALLOWED_READS:
@@ -110,7 +150,7 @@ class Reader:
 
         return self.meter.execute(self.o, action, invoke)
 
-    def close(self):
+    def close(self) -> None:
         if self._client is None:
             return
         try:
@@ -124,14 +164,14 @@ class Reader:
                 self.meter.open -= 1
             self._client = None
 
-    def __enter__(self):
+    def __enter__(self) -> Reader:
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, *_: object) -> None:
         self.close()
 
 
-def sdk_version():
+def sdk_version() -> str:
     try:
         return importlib.metadata.version("pymilvus")
     except importlib.metadata.PackageNotFoundError:

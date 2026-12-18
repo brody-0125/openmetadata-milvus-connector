@@ -20,7 +20,7 @@ def utc() -> str:
 
 
 class RunReport:
-    def __init__(self, o: Options):
+    def __init__(self, o: Options) -> None:
         self.service = o.service
         self.start = time.monotonic()
         self.complete = True

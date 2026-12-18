@@ -211,7 +211,7 @@ class Options:
         patterns = getattr(self, key + "FilterPattern") or {}
         target = fqn if self.useFqnForFiltering else name
 
-        def hit(side):
+        def hit(side: str) -> bool:
             return any(re.search(pat, target) for pat in patterns.get(side, []))
 
         return not hit("excludes") and (not patterns.get("includes") or hit("includes"))

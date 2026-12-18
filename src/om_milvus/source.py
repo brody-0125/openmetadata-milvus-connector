@@ -3,26 +3,32 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from enum import Enum
 from functools import cached_property
+from typing import Any, TypeAlias
 
 from metadata.generated.schema.api.data.createDatabase import CreateDatabaseRequest
 from metadata.generated.schema.api.data.createDatabaseSchema import CreateDatabaseSchemaRequest
 from metadata.generated.schema.api.data.createTable import CreateTableRequest
+from metadata.generated.schema.metadataIngestion.workflow import Source as SourceConfig
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either, StackTraceError
 from metadata.ingestion.api.step import WorkflowFatalError
 from metadata.ingestion.api.steps import Source
+from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
 from metadata.utils.logger import ingestion_logger
 
 from .catalog import Catalog
 from .config import Options, as_bool
-from .contracts import Metadata
+from .contracts import SOURCE_CLASS, Metadata
 from .engine import Engine
 from .errors import CatalogError, ConfigurationError, Problem, http_error
 from .transport import decode_response, transport_error
 
-_REQUESTS = {
+CreateRequest: TypeAlias = CreateDatabaseRequest | CreateDatabaseSchemaRequest | CreateTableRequest
+_REQUESTS: dict[str, type[CreateRequest]] = {
     "databases": CreateDatabaseRequest,
     "databaseSchemas": CreateDatabaseSchemaRequest,
     "tables": CreateTableRequest,
@@ -32,16 +38,16 @@ _REQUESTS = {
 class SDKTransport:
     """Keep authentication, certificate handling and token renewal with the installed SDK."""
 
-    def __init__(self, metadata, timeout):
+    def __init__(self, metadata: OpenMetadata, timeout: int) -> None:
         self.client = metadata.client
         self.timeout = timeout
 
-    def request(self, method: str, path: str, data=None) -> Metadata:
+    def request(self, method: str, path: str, data: Any = None) -> Metadata:
         # 2.0.5.1: high-level get/patch/put do not accept per-call retry overrides.
         # Keep this version-specific boundary small and fail closed on an incompatible SDK.
         if method not in {"GET", "PATCH", "PUT"}:
             raise CatalogError("UNSUPPORTED_WORKFLOW_WRITE")
-        kwargs = {"timeout": self.timeout, "retries": 0, "raw": True}
+        kwargs: Metadata = {"timeout": self.timeout, "retries": 0, "raw": True}
         if method == "PATCH":
             kwargs.update(
                 data=json.dumps(data), headers={"Content-type": "application/json-patch+json"}
@@ -64,7 +70,7 @@ class SDKTransport:
             raise transport_error(exc.__cause__ or exc) from None
 
 
-def _mapping(value) -> Metadata:
+def _mapping(value: object) -> Metadata:
     if value is None:
         return {}
     if hasattr(value, "model_dump"):
@@ -91,11 +97,25 @@ class WorkflowOptions(Options):
         return not _FILTERS[key](self.filters[key], fqn if self.useFqnForFiltering else name)
 
 
-def workflow_options(config_dict) -> Options:
+def _discriminator(value: object) -> object:
+    return value.value if isinstance(value, Enum) else value
+
+
+def workflow_options(config_dict: SourceConfig | Metadata) -> Options:
     cfg = _mapping(config_dict)
     connection = _mapping(_mapping(cfg.get("serviceConnection")).get("config"))
     options = dict(_mapping(connection.get("connectionOptions")))
     run = _mapping(_mapping(cfg.get("sourceConfig")).get("config"))
+    # SDK dispatchers can omit the outer routing key. Inner identity is always required.
+    routing = _discriminator(cfg.get("type", "customDatabase"))
+    if not isinstance(routing, str) or routing.casefold() != "customdatabase":
+        raise ConfigurationError("INVALID_WORKFLOW_SOURCE")
+    if _discriminator(connection.get("type")) != "CustomDatabase":
+        raise ConfigurationError("INVALID_WORKFLOW_CONNECTION")
+    if connection.get("sourcePythonClass") != SOURCE_CLASS:
+        raise ConfigurationError("INVALID_WORKFLOW_CLASS")
+    if _discriminator(run.get("type")) != "DatabaseMetadata":
+        raise ConfigurationError("INVALID_WORKFLOW_PIPELINE")
     if not as_bool(run.get("includeTables", True)):
         raise ConfigurationError("MILVUS_REQUIRES_INCLUDE_TABLES")
     if not as_bool(run.get("includeCustomProperties", False)):
@@ -136,28 +156,37 @@ def workflow_options(config_dict) -> Options:
 class MilvusSource(Source):
     """Configure sourcePythonClass as om_milvus.source.MilvusSource."""
 
+    options: Options
+    last_report: Metadata | None
+
     @classmethod
-    def create(cls, config_dict, metadata, pipeline_name=None, **kwargs):
+    def create(
+        cls,
+        config_dict: SourceConfig | Metadata,
+        metadata: OpenMetadata,
+        pipeline_name: str | None = None,
+        **kwargs: Any,
+    ) -> MilvusSource:
         source = cls()
         source.metadata = metadata
         source.options = workflow_options(config_dict)
         source.last_report = None
         return source
 
-    def _engine(self):
+    def _engine(self) -> Engine:
         return Engine(
             self.options,
             Catalog(SDKTransport(self.metadata, self.options.timeout), self.options.maxRetries),
             workflow=True,
         )
 
-    def prepare(self):
+    def prepare(self) -> None:
         self._engine().catalog.init(self.options.service, register=False)
 
-    def test_connection(self):
-        return self._engine().check()
+    def test_connection(self) -> None:
+        self._engine().check()
 
-    def _diagnostics(self, report: Metadata):
+    def _diagnostics(self, report: Metadata) -> Iterator[Either[CreateRequest]]:
         for warning in report["warningDetails"]:
             self.status.warning(warning["fqn"], f"{warning['stage']}/{warning['code']}")
         omitted = report["warnings"] - len(report["warningDetails"])
@@ -180,7 +209,7 @@ class MilvusSource(Source):
                 )
             )
 
-    def _iter(self):
+    def _iter(self) -> Iterator[Either[CreateRequest]]:
         stream = self._engine().stream()
         try:
             while True:
@@ -198,6 +227,8 @@ class MilvusSource(Source):
                 yield Either(right=request)
         finally:
             stream.close()
+        if self.last_report is None:
+            raise WorkflowFatalError("Milvus ingestion ended without a run report")
         yield from self._diagnostics(self.last_report)
         ingestion_logger().debug(
             "Milvus run %s finished with %d issues and %d warnings",
@@ -206,8 +237,9 @@ class MilvusSource(Source):
             self.last_report["warnings"],
         )
         if self.last_report["status"] != "SUCCESS":
-            code = next(iter(self.last_report["issues"]), {}).get("code", "PARTIAL")
+            issues: list[Metadata] = self.last_report["issues"]
+            code = issues[0].get("code", "PARTIAL") if issues else "PARTIAL"
             raise WorkflowFatalError(f"Milvus ingestion incomplete ({code})")
 
-    def close(self):
+    def close(self) -> None:
         """The iterator owns Milvus connections. The workflow owns metadata.client."""

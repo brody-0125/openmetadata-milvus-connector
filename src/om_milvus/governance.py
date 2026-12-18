@@ -171,7 +171,10 @@ def lineage(catalog: Catalog, entity: Metadata, bundle: Bundle, o: Options) -> N
 
 def _present(catalog: Catalog, path: str, edge: Metadata) -> bool:
     expected = edge.get("lineageDetails", {}).get("pipeline", {}).get("id")
-    for candidate in catalog.request("GET", path).get("upstreamEdges", []):
+    result = catalog.request("GET", path)
+    if not result:
+        raise CatalogError("LINEAGE_READBACK", "lineage")
+    for candidate in result.get("upstreamEdges", []):
         if (candidate["fromEntity"], candidate["toEntity"]) != (
             edge["fromEntity"]["id"],
             edge["toEntity"]["id"],

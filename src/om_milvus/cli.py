@@ -12,6 +12,7 @@ import yaml
 
 from .catalog import DEFINITION, Catalog
 from .config import Options
+from .contracts import Metadata
 from .engine import Engine
 from .errors import ConfigurationError, Problem
 from .model import compact, matching
@@ -111,7 +112,7 @@ def execute(args: argparse.Namespace) -> dict:
         if not 1 <= args.limit <= 10_000 or args.offset < 0:
             raise ConfigurationError("INVALID_SEARCH_WINDOW")
         skip = args.offset
-        result = []
+        result: list[Metadata] = []
         for t in cat.scan(o.service):
             definition = (t.get("extension") or {}).get(DEFINITION)
             if not definition:

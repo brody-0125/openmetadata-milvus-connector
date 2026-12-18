@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def verify(report: Path) -> None:
-    expected = {"test_workflow_sdk", "test_sdk_controls", "test_sdk_diagnostics"}
+    expected = {"test_workflow_sdk", "test_sdk_controls", "test_sdk_diagnostics", "test_sdk_contracts"}
     expected.update(p.stem for p in Path("tests").glob("test_sdk_*.py"))
     cases = ET.parse(report).findall(".//testcase")
     ran = {case.get("classname", "").split(".")[-1] for case in cases}

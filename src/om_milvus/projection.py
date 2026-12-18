@@ -38,7 +38,7 @@ def column(f: dict) -> dict:
     if k in DENSE:
         c.update(dataType="ARRAY", arrayDataType="TINYINT" if k == "INT8_VECTOR" else "FLOAT")
     if k == "ARRAY":
-        c.update(arrayDataType=SCALAR.get(f.get("elementType"), "UNKNOWN"))
+        c.update(arrayDataType=SCALAR.get(f.get("elementType", ""), "UNKNOWN"))
     if k == "ARRAY_OF_STRUCT":
         c.update(dataType="ARRAY", arrayDataType="STRUCT")
     if "children" in f:

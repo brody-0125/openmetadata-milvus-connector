@@ -11,7 +11,7 @@ class Problem(Exception):
     default_stage: ClassVar[str] = "run"
     incomplete: ClassVar[bool] = False
 
-    def __init__(self, code: str, stage: str | None = None, *, retryable: bool = False):
+    def __init__(self, code: str, stage: str | None = None, *, retryable: bool = False) -> None:
         self.code = code
         self.stage = stage or self.default_stage
         self.retryable = retryable

@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .config import service_name
-from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records
+from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records, VerifiedRecords
 from .errors import CatalogError, IncompleteMetadata, Problem
 from .errors import http_error as http_error
 from .model import compact, summary
@@ -29,19 +29,19 @@ PROPERTIES = {
 }
 
 
-def fqn(*parts):
+def fqn(*parts: str) -> str:
     try:
         from metadata.utils.fqn import quote_name
     except ImportError:
 
-        def quote_name(n):
+        def quote_name(n: str) -> str:
             return f'"{n}"' if "." in n else n
 
     return ".".join(quote_name(p) for p in parts)
 
 
 class Catalog:
-    def __init__(self, transport: CatalogTransport, attempts: int = 0):
+    def __init__(self, transport: CatalogTransport, attempts: int = 0) -> None:
         self.transport = transport
         self.attempts = attempts
         self.calls = 0
@@ -51,7 +51,7 @@ class Catalog:
     def request(
         self, method: str, path: str, data: Any = None, *, missing: bool = False
     ) -> Metadata | None:
-        def send():
+        def send() -> Metadata | None:
             with self.lock:
                 self.calls += 1
             try:
@@ -64,7 +64,7 @@ class Catalog:
                     return None
                 raise
 
-        def retried():
+        def retried() -> None:
             with self.lock:
                 self.retries += 1
 
@@ -174,10 +174,10 @@ class Catalog:
             raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
         return owner
 
-    def create(self, record: Create):
+    def create(self, record: Create) -> None:
         self.request("POST", "/" + record.kind, record.data)
 
-    def patch(self, kind, old, changes):
+    def patch(self, kind: str, old: Metadata, changes: list[Metadata]) -> None:
         if changes:
             # Server-side JSON Patch tests reject writes against a stale observed version.
             guard = [{"op": "test", "path": "/version", "value": old["version"]}]
@@ -208,7 +208,7 @@ class Catalog:
         row = self.get("databases", key, "extension")
         prop = compact(properties) if properties is not None else None
         if not row:
-            doc = {"name": db, "service": fqn(service)}
+            doc: Metadata = {"name": db, "service": fqn(service)}
             if prop is not None:
                 doc["extension"] = {"milvusDatabase": prop}
             yield Create("databases", doc)
@@ -234,7 +234,7 @@ class Catalog:
         old: Metadata | None,
         *,
         tags: list[Metadata] | None = None,
-    ) -> Records:
+    ) -> VerifiedRecords:
         table = fqn(service, definition["database"], "default", definition["collection"])
         ext = {DEFINITION: compact(definition), VECTORS: summary(definition)}
         cols = [column(f) for f in definition["fields"]]
@@ -319,7 +319,7 @@ class Catalog:
                     yield tbl
 
 
-def extension_ops(old, desired):
+def extension_ops(old: Metadata, desired: Metadata) -> list[Metadata]:
     prev = old.get("extension") or {}
     if not prev:
         return [{"op": "add", "path": "/extension", "value": desired}]
@@ -330,7 +330,9 @@ def extension_ops(old, desired):
     ]
 
 
-def previous(old, instance, db, name, *, allow_deleted: bool = False):
+def previous(
+    old: Metadata | None, instance: str, db: str, name: str, *, allow_deleted: bool = False
+) -> Metadata:
     if old is None:
         return {}
     if old.get("deleted") and not allow_deleted:
@@ -355,5 +357,5 @@ def previous(old, instance, db, name, *, allow_deleted: bool = False):
         raise CatalogError("UNMANAGED_TABLE", "ownership") from None
 
 
-def tag_names(tags):
+def tag_names(tags: list[Metadata] | None) -> list[str]:
     return sorted(t["tagFQN"] for t in (tags or []))

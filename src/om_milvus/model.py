@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from .config import Options, identifier
+from .contracts import Metadata
 from .errors import InvalidMetadata, Problem
 from .projection import DENSE
 from .projection import SCALAR as SCALAR
@@ -100,13 +101,13 @@ def digest(value: Any) -> str:
     return hashlib.sha256(compact(value).encode()).hexdigest()
 
 
-def decimal_id(value):
+def decimal_id(value: object) -> str:
     if type(value) not in (int, str) or not _ID.fullmatch(str(value)):
         raise InvalidMetadata("MISSING_OR_INVALID_ID", "identity")
-    return str(int(value))
+    return str(int(str(value)))
 
 
-def enum_name(value, table=TYPES):
+def enum_name(value: object, table: dict[int, str] = TYPES) -> str:
     if type(value) is bool or value is None:
         raise InvalidMetadata("MISSING_ENUM", "normalize")
     v = str(getattr(value, "name", value)).split(".")[-1].upper()
@@ -127,13 +128,13 @@ def props(d: dict | None) -> dict:
     }
 
 
-def integer(x):
+def integer(x: Any) -> int:
     if not _ID.fullmatch(str(x)):
         raise InvalidMetadata("INVALID_NUMBER", "normalize")
     return int(x)
 
 
-def boolean(x):
+def boolean(x: object) -> bool | None:
     if str(x).lower() in ("true", "false"):
         return str(x).lower() == "true"
     return None
@@ -150,7 +151,7 @@ def plain_text(value: Any) -> bool:
     )
 
 
-def _value(default):
+def _value(default: Any) -> bool | int | float | str | None:
     if isinstance(default, dict):
         items = [
             v
@@ -184,7 +185,7 @@ def safe_atom(value: Any) -> bool:
     return plain_text(value) and bool(_ATOM.fullmatch(value))
 
 
-def analyzer(raw):
+def analyzer(raw: object) -> Metadata:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -193,7 +194,7 @@ def analyzer(raw):
     if not isinstance(raw, dict):
         return {}
 
-    def short(k):
+    def short(k: object) -> bool:
         return isinstance(k, str) and bool(_ATOM.fullmatch(k)) and not _SENSITIVE.search(k)
 
     out = {
@@ -228,7 +229,7 @@ def _field(f: dict, parent: list[str], repeated: bool, o: Options) -> dict:
     )
     element = f.get("element_type", params.get("element_type"))
     el = enum_name(element) if element is not None else None
-    item = {
+    item: Metadata = {
         "name": name,
         "id": decimal_id(f.get("field_id", f.get("id"))),
         "path": [*parent, name],
@@ -293,8 +294,8 @@ def _field(f: dict, parent: list[str], repeated: bool, o: Options) -> dict:
     return item
 
 
-def _fields(values, parent, rep, o):
-    by_id = {}
+def _fields(values: object, parent: list[str], rep: bool, o: Options) -> list[Metadata]:
+    by_id: dict[str, Metadata] = {}
     names = set()
     if not isinstance(values, list) or not values:
         raise InvalidMetadata("EMPTY_OR_INVALID_FIELDS", "schema")
@@ -310,7 +311,7 @@ def _fields(values, parent, rep, o):
     return list(by_id.values())
 
 
-def walk(fields):
+def walk(fields: list[Metadata]) -> Iterator[Metadata]:
     for f in fields:
         yield f
         yield from walk(f.get("children", []))
@@ -354,7 +355,7 @@ def definition(raw: dict, db: str, o: Options) -> dict:
     return d
 
 
-def _resolve(fields, name):
+def _resolve(fields: list[Metadata], name: object) -> Metadata:
     # A nested vector index can be reported as tiles[patch] on Milvus 2.6.
     # Never interpret arbitrary JSON paths as declared field paths.
     bracket = (
@@ -377,7 +378,7 @@ def functions(raw: list[dict], fields: list[dict]) -> list[dict]:
     for f in raw:
         if not isinstance(f, dict):
             raise InvalidMetadata("INVALID_FUNCTIONS", "functions")
-        item = {
+        item: Metadata = {
             "name": identifier(f["name"]),
             "type": enum_name(f["type"], FUNCTIONS),
             "resolved": True,
@@ -443,7 +444,7 @@ def index(raw: dict, fields: list[dict]) -> dict:
     params = {}
     for k in _INDEX_KEYS:
         v = opts.get(k)
-        if type(v) not in (bool, int, float, str):
+        if v is None or type(v) not in (bool, int, float, str):
             continue
         if k in (
             "M",
@@ -465,7 +466,7 @@ def index(raw: dict, fields: list[dict]) -> dict:
     return item
 
 
-def vectors(d):
+def vectors(d: Metadata) -> Iterator[Metadata]:
     for fld in walk(d["fields"]):
         if fld["type"] not in VECTORS:
             continue
@@ -481,7 +482,15 @@ def vectors(d):
         }
 
 
-def matching(d, *, dimension=None, vector_type=None, metric=None, algorithm=None, function=None):
+def matching(
+    d: Metadata,
+    *,
+    dimension: int | None = None,
+    vector_type: str | None = None,
+    metric: str | None = None,
+    algorithm: str | None = None,
+    function: str | None = None,
+) -> Iterator[Metadata]:
     """A field must satisfy every filter. Metric and algorithm must even share an index."""
     for f in vectors(d):
         if dimension is not None and f.get("dimension") != dimension:

@@ -69,6 +69,13 @@ An explicitly disabled optional scope can preserve earlier catalog values for un
 
 ## OpenMetadata workflow
 
+The factory accepts a generated workflow source model or its Python or JSON dictionary.
+It requires `serviceConnection.config.type: CustomDatabase`,
+`sourcePythonClass: om_milvus.source.MilvusSource` in that connection
+and `sourceConfig.config.type: DatabaseMetadata`. Missing or conflicting inner values fail before I/O. A dispatcher
+may omit the outer source `type` after routing. When present it must be
+`customDatabase` (case insensitive). The stored service is checked separately.
+
 Set `includeTables: true` and `includeCustomProperties: true` in the DatabaseMetadata pipeline.
 Both are required for collection identity, schema publication and readback. The generated ingestion
 models default custom properties to false. Update existing workflows before upgrading. The source

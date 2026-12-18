@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 
 from .catalog import Catalog, fqn
 from .config import Options
-from .contracts import ClientFactory, Metadata, Records
+from .contracts import ClientFactory, Metadata, Records, VerifiedRecords
 from .discovery import extract, names
 from .errors import ConfigurationError, IncompleteMetadata, Problem, SourceError, StateError
 from .governance import registry
@@ -31,7 +31,7 @@ class Engine:
         approved: Iterable[str] = (),
         workflow: bool = False,
         on_candidate: Callable[[str, str], None] | None = None,
-    ):
+    ) -> None:
         self.o = options
         self._catalog = catalog
         self.factory = factory
@@ -186,7 +186,7 @@ class Engine:
         if self.meter.open or self.meter.close_failures:
             self.outcome.fail(SourceError("CLOSE_FAILED"))
 
-    def stream(self) -> Records:
+    def stream(self) -> VerifiedRecords:
         if self._used:
             raise StateError("ENGINE_ALREADY_USED")
         self._used = True

@@ -10,9 +10,11 @@ import threading
 import uuid
 from collections import Counter
 from copy import deepcopy
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from om_milvus.catalog import PROPERTIES, http_error
+from om_milvus.contracts import Metadata, ReadAction
 
 
 def field(name, field_id, kind, **attributes):
@@ -94,7 +96,7 @@ class Directory:
         self.mutex = threading.RLock()
         self.before = lambda action, db, kwargs: None
 
-    def factory(self, **params):
+    def factory(self, **params: Any) -> Connection:
         assert params["dedicated"] is True
         assert params["timeout"] > 0
         db = params["db_name"]
@@ -112,30 +114,102 @@ class Directory:
 class Connection:
     single_attempt_reads = True
 
-    def __init__(self, source, db):
+    def __init__(self, source: Directory, db: str) -> None:
         self.source = source
         self.db = db
         self.closed = False
 
-    def close(self):
+    def close(self) -> None:
         assert not self.closed
         self.closed = True
         with self.source.mutex:
             self.source.calls["close"] += 1
             self.source.before("close", self.db, {})
 
-    def __getattr__(self, action):
-        def call(**params):
-            assert not self.closed
-            assert params.pop("timeout") > 0
-            assert params.pop("retry_times") == 0
-            s = self.source
-            with s.mutex:
-                s.calls[action] += 1
-                s.before(action, self.db, params)
-                return deepcopy(self._respond(action, **params))
+    def _call(self, action: ReadAction, **params: Any) -> Any:
+        assert not self.closed
+        assert params.pop("timeout") > 0
+        assert params.pop("retry_times") == 0
+        s = self.source
+        with s.mutex:
+            s.calls[action] += 1
+            s.before(action, self.db, params)
+            return deepcopy(self._respond(action, **params))
 
-        return call
+    def get_server_version(self, *, timeout: float, retry_times: int) -> str | Metadata:
+        return self._call("get_server_version", timeout=timeout, retry_times=retry_times)
+
+    def list_databases(self, *, timeout: float, retry_times: int) -> list[str]:
+        return self._call("list_databases", timeout=timeout, retry_times=retry_times)
+
+    def describe_database(self, *, db_name: str, timeout: float, retry_times: int) -> Metadata:
+        return self._call(
+            "describe_database", db_name=db_name, timeout=timeout, retry_times=retry_times
+        )
+
+    def list_collections(self, *, timeout: float, retry_times: int) -> list[str]:
+        return self._call("list_collections", timeout=timeout, retry_times=retry_times)
+
+    def describe_collection(
+        self, *, collection_name: str, timeout: float, retry_times: int
+    ) -> Metadata:
+        return self._call(
+            "describe_collection",
+            collection_name=collection_name,
+            timeout=timeout,
+            retry_times=retry_times,
+        )
+
+    def list_indexes(self, *, collection_name: str, timeout: float, retry_times: int) -> list[str]:
+        return self._call(
+            "list_indexes", collection_name=collection_name, timeout=timeout, retry_times=retry_times
+        )
+
+    def describe_index(
+        self, *, collection_name: str, index_name: str, timeout: float, retry_times: int
+    ) -> Metadata:
+        return self._call(
+            "describe_index",
+            collection_name=collection_name,
+            index_name=index_name,
+            timeout=timeout,
+            retry_times=retry_times,
+        )
+
+    def list_aliases(
+        self, *, collection_name: str, timeout: float, retry_times: int
+    ) -> Metadata | list[str]:
+        return self._call(
+            "list_aliases", collection_name=collection_name, timeout=timeout, retry_times=retry_times
+        )
+
+    def describe_alias(self, *, alias: str, timeout: float, retry_times: int) -> Metadata:
+        return self._call("describe_alias", alias=alias, timeout=timeout, retry_times=retry_times)
+
+    def list_partitions(self, *, collection_name: str, timeout: float, retry_times: int) -> list[str]:
+        return self._call(
+            "list_partitions", collection_name=collection_name, timeout=timeout, retry_times=retry_times
+        )
+
+    def get_collection_stats(
+        self, *, collection_name: str, timeout: float, retry_times: int
+    ) -> Metadata:
+        return self._call(
+            "get_collection_stats",
+            collection_name=collection_name,
+            timeout=timeout,
+            retry_times=retry_times,
+        )
+
+    def get_load_state(self, *, collection_name: str, timeout: float, retry_times: int) -> Metadata:
+        return self._call(
+            "get_load_state", collection_name=collection_name, timeout=timeout, retry_times=retry_times
+        )
+
+    def has_collection(self, *, collection_name: str, timeout: float, retry_times: int) -> bool:
+        return self._call(
+            "has_collection", collection_name=collection_name, timeout=timeout, retry_times=retry_times
+        )
 
     def _respond(self, action, *, collection_name="", alias="", index_name="", db_name=""):
         s, db = self.source, self.db

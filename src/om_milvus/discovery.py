@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from . import model
 from .config import identifier
@@ -37,6 +37,9 @@ def _aliases(reader: Reader, name: str, raw: Metadata) -> list[str]:
     if "aliases" in raw:
         return names(raw["aliases"])
     result = reader.call("list_aliases", collection_name=name)
+    # PyMilvus 2.6 declares list[str] but also returns a scoped alias response.
+    if isinstance(result, list):
+        return names(result)
     if result.get("db_name", reader.db) != reader.db or result.get("collection_name", name) != name:
         raise IncompleteMetadata("STALE_ALIAS", "aliases")
     return names(result["aliases"])
@@ -55,7 +58,7 @@ def _indexes(reader: Reader, b: Bundle, prev: Metadata) -> None:
     before = {i["name"]: i for i in prev.get("indexes", [])}
     listed = names(reader.call("list_indexes", collection_name=name))
     out = []
-    state = {}
+    state: dict[str, Metadata] = {}
     for n in listed:
         try:
             raw = reader.call("describe_index", collection_name=name, index_name=n)
@@ -129,10 +132,11 @@ def _observe(reader: Reader, b: Bundle) -> None:
     """Keep operational estimates out of the stable definition."""
     o = reader.o
     name = b.data["collection"]
-    for action, enabled in [
+    observations: list[tuple[Literal["get_collection_stats", "get_load_state"], bool]] = [
         ("get_collection_stats", o.includeStatistics),
         ("get_load_state", o.includeLoadState),
-    ]:
+    ]
+    for action, enabled in observations:
         if not enabled:
             continue
         try:
@@ -157,7 +161,7 @@ def _describe(reader: Reader, name: str) -> tuple[Metadata, Metadata, str]:
     if not isinstance(raw, dict) or raw.get("collection_name") != name:
         raise IncompleteMetadata("COLLECTION_CHANGED", "identity")
     definition = model.definition(raw, reader.db, reader.o)
-    shape = {"schema": definition}
+    shape: Metadata = {"schema": definition}
     if reader.o.includeFunctions and "functions" in raw:
         shape["functions"] = model.functions(raw["functions"], definition["fields"])
     return raw, definition, model.digest(shape)
@@ -175,7 +179,7 @@ def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
         if fld["type"] not in (*model.SCALAR, *model.DENSE, "ARRAY_OF_STRUCT"):
             b.warnings.append("UNKNOWN_FIELD_TYPE")
 
-    def read_functions():
+    def read_functions() -> None:
         if "functions" not in raw:
             if prev.get("functions"):
                 raise IncompleteMetadata("NOT_EXPOSED", "functions")
@@ -186,7 +190,7 @@ def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
         if any(not f["resolved"] for f in d["functions"]):
             b.warnings.append("UNRESOLVED_FUNCTION")
 
-    def read_aliases():
+    def read_aliases() -> None:
         aliases = _aliases(reader, name, raw)
         _verify_aliases(reader, name, aliases)
         # When the first description lacks aliases, the fallback list must be confirmed separately.
