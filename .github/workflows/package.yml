@@ -33,6 +33,7 @@ jobs:
           python -m pip install build twine
           python -m build
           python -m twine check --strict dist/*
+          python .github/scripts/check_sdist.py dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: python-distributions
