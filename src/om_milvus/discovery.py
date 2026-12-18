@@ -86,8 +86,9 @@ def _indexes(reader: Reader, b: Bundle, prev: Metadata, lookup: model.FieldLooku
             b.problem("index:" + n, ex.code if isinstance(ex, Problem) else "INVALID_RESPONSE")
     if (before or listed) and names(reader.call("list_indexes", collection_name=name)) != listed:
         raise IncompleteMetadata("INDEX_SET_CHANGED", "indexes")
+    listed_names = set(listed)
     for n, i in before.items():
-        if n not in listed and (
+        if n not in listed_names and (
             (i["kind"] == "SCALAR" and not o.includeScalarIndexes)
             or (i["kind"].startswith("JSON") and not o.includeJsonIndexes)
         ):

@@ -87,8 +87,10 @@ class RunReport:
         if len(self.data["warningDetails"]) < 100:
             key = fqn(self.service, db, "default", name) if name else fqn(self.service, db)
             self.data["warningDetails"].append({"fqn": key, "stage": stage, "code": code})
+        # An index name may be unique for every warning. Retain it only in bounded details.
+        aggregate = "index/" + code.rsplit("/", 1)[-1] if code.startswith("index:") else code
         codes = self.data["warningCodes"]
-        codes[code] = codes.get(code, 0) + 1
+        codes[aggregate] = codes.get(aggregate, 0) + 1
 
     def account_remaining(self) -> None:
         accounted = sum(self.data[k] for k in ("excluded", "succeeded", "partial", "failed"))
