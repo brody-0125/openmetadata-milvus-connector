@@ -113,7 +113,10 @@ class Engine:
             self.report["excluded"] += len(all_names) - len(selected)
             self.scopes[db] = set(all_names)
             try:
-                properties = props(client.call("describe_database", db_name=db))
+                description = client.call("describe_database", db_name=db)
+                if not isinstance(description, dict) or description.get("name") != db:
+                    raise IncompleteMetadata("INVALID_IDENTITY", "describe_database")
+                properties = props(description)
             except Problem as exc:
                 self._properties_failed = True
                 self.outcome.warn("DATABASE_PROPERTIES_" + exc.code, db, stage="describe_database")

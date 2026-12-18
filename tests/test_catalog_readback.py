@@ -1,3 +1,5 @@
+from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +9,7 @@ from om_milvus.engine import Engine
 from om_milvus.state import exclusive
 from om_milvus.transport import decode_response
 
-from .fakes import dense, field
+from .fakes import Connection, dense, field
 
 
 @pytest.mark.parametrize(
@@ -117,3 +119,22 @@ def test_incomplete_column_lookup_cannot_replace_curated_metadata(options, direc
     assert api.table()["columns"][0]["description"] == "manual"
     assert api.table()["columns"][-1]["children"][0]["description"] == "manual nested"
     assert run()["status"] == "SUCCESS"
+
+
+@pytest.mark.parametrize("malformed", [None, {}, [], {"name": "other", "database.replica.number": 99}])
+def test_invalid_database_identity_never_wipes_properties(
+    options, directory, api, monkeypatch, malformed
+):
+    o = replace(options, visibilityKey="visibility", markDeletedTables=True)
+    directory.properties["default"] = {"database.replica.number": 2}
+
+    def sync():
+        return Engine(o, Catalog(api), factory=directory.factory).run()
+
+    assert sync()["status"] == "SUCCESS"
+    prior = deepcopy(api.objects["databases", "samples.default"])
+    monkeypatch.setattr(Connection, "describe_database", lambda *a, **kw: malformed)
+    report = sync()
+    assert report["warningCodes"] == {"DATABASE_PROPERTIES_INVALID_IDENTITY": 1}
+    assert report["deletion"]["reason"] == "UNSTABLE_READS"
+    assert api.objects["databases", "samples.default"] == prior

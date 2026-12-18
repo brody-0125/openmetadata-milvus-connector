@@ -56,3 +56,22 @@ def test_created_service_is_read_back_before_property_registration(api):
     with pytest.raises(CatalogError, match="SERVICE_OWNERSHIP"):
         Catalog(api).init("samples")
     assert api.writes == [("POST", "/services/databaseServices")]
+
+
+@pytest.mark.parametrize("key", ["string", "table", "database"])
+def test_type_lookup_must_identify_the_requested_metadata_type(api, key):
+    api.objects["metadata/types", "table"]["customProperties"] = []
+    del api.objects["services/databaseServices", "samples"]
+    api.objects["metadata/types", key]["name"] = "unexpected"
+    with pytest.raises(CatalogError, match="INVALID_ENTITY"):
+        Catalog(api).init("samples")
+    assert not api.writes
+
+
+@pytest.mark.parametrize("malformed", [{}, "bad", [None], [{}], [{"name": "p", "propertyType": "x"}]])
+def test_malformed_shared_definitions_abort_before_first_mutation(api, malformed):
+    api.objects["metadata/types", "table"]["customProperties"] = []
+    api.objects["metadata/types", "database"]["customProperties"] = malformed
+    with pytest.raises(CatalogError, match="INVALID_CATALOG_PROPERTIES"):
+        Catalog(api).init("samples")
+    assert not api.writes

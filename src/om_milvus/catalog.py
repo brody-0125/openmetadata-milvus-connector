@@ -83,6 +83,7 @@ class Catalog:
             not isinstance(row.get("id"), str)
             or not row["id"]
             or row.get("deleted")
+            or (kind == "metadata/types" and row.get("name") != key)
             or (
                 kind in {"databases", "databaseSchemas", "tables", "pipelines"}
                 and row.get("fullyQualifiedName") != key
@@ -102,7 +103,8 @@ class Catalog:
             row.get("serviceType") != "CustomDatabase"
             or row.get("deleted")
             or row.get("name") != service
-            or not row.get("id")
+            or not isinstance(row.get("id"), str)
+            or not row["id"]
         ):
             raise CatalogError("SERVICE_NOT_READY", "bootstrap")
         connection = row.get("connection")
@@ -121,7 +123,19 @@ class Catalog:
             obj = self.get("metadata/types", entity, "customProperties")
             if not obj or not obj.get("id"):
                 raise CatalogError("MISSING_CATALOG_TYPE", "bootstrap")
-            known = obj.get("customProperties") or []
+            known = obj.get("customProperties")
+            if known is None:
+                known = []
+            if not isinstance(known, list) or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("name"), str)
+                or not item["name"]
+                or not isinstance(item.get("propertyType"), dict)
+                or not isinstance(item["propertyType"].get("id"), str)
+                or not item["propertyType"]["id"]
+                for item in known
+            ):
+                raise CatalogError("INVALID_CATALOG_PROPERTIES", "bootstrap")
             for key, desc in properties.items():
                 existing = [p for p in known if p.get("name") == key]
                 if not existing:

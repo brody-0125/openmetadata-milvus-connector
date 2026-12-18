@@ -219,7 +219,7 @@ class Connection:
             return list(s.databases)
         if action == "describe_database":
             assert db_name == db
-            return s.properties.get(db, {})
+            return {"name": db, **s.properties.get(db, {})}
         if action == "list_collections":
             return list(s.databases[db])
         if action == "has_collection":
