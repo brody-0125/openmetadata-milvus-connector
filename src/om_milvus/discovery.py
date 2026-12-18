@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from . import model
@@ -52,7 +53,7 @@ def _verify_aliases(reader: Reader, name: str, aliases: list[str]) -> None:
             raise IncompleteMetadata("STALE_ALIAS", "aliases")
 
 
-def _indexes(reader: Reader, b: Bundle, prev: Metadata) -> None:
+def _indexes(reader: Reader, b: Bundle, prev: Metadata, lookup: model.FieldLookup) -> None:
     o = reader.o
     name = b.data["collection"]
     before = {i["name"]: i for i in prev.get("indexes", [])}
@@ -64,7 +65,7 @@ def _indexes(reader: Reader, b: Bundle, prev: Metadata) -> None:
             raw = reader.call("describe_index", collection_name=name, index_name=n)
             if not raw or raw.get("index_name") != n:
                 raise InvalidMetadata("INDEX_CHANGED", "indexes")
-            idx = model.index(raw, b.data["fields"])
+            idx = model.index(raw, lookup)
             if (idx["kind"] == "SCALAR" and not o.includeScalarIndexes) or (
                 idx["kind"].startswith("JSON") and not o.includeJsonIndexes
             ):
@@ -156,20 +157,33 @@ def _observe(reader: Reader, b: Bundle) -> None:
             b.problem(action, ex.code if isinstance(ex, Problem) else "INVALID_RESPONSE")
 
 
-def _describe(reader: Reader, name: str) -> tuple[Metadata, Metadata, str]:
+@dataclass(slots=True)
+class _Description:
+    raw: Metadata
+    data: Metadata
+    lookup: model.FieldLookup
+    bindings: list[Metadata] | None
+    signature: str
+
+
+def _describe(reader: Reader, name: str) -> _Description:
     raw = reader.call("describe_collection", collection_name=name)
     if not isinstance(raw, dict) or raw.get("collection_name") != name:
         raise IncompleteMetadata("COLLECTION_CHANGED", "identity")
     definition = model.definition(raw, reader.db, reader.o)
+    lookup = model.FieldLookup(definition["fields"])
+    bindings = None
     shape: Metadata = {"schema": definition}
     if reader.o.includeFunctions and "functions" in raw:
-        shape["functions"] = model.functions(raw["functions"], definition["fields"])
-    return raw, definition, model.digest(shape)
+        bindings = model.functions(raw["functions"], lookup)
+        shape["functions"] = bindings
+    return _Description(raw, definition, lookup, bindings, model.digest(shape))
 
 
 def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
     o = reader.o
-    raw, d, signature = _describe(reader, name)
+    description = _describe(reader, name)
+    raw, d, signature = description.raw, description.data, description.signature
     if prev and prev.get("id") != d["id"]:
         raise InvalidMetadata("COLLECTION_RECREATED", "identity")
     prev = retain(prev, d, o)
@@ -180,13 +194,13 @@ def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
             b.warnings.append("UNKNOWN_FIELD_TYPE")
 
     def read_functions() -> None:
-        if "functions" not in raw:
+        if description.bindings is None:
             if prev.get("functions"):
                 raise IncompleteMetadata("NOT_EXPOSED", "functions")
             b.observed["functions"] = {"status": "NOT_EXPOSED"}
             b.warnings.append("FUNCTIONS_NOT_EXPOSED")
             return
-        d["functions"] = model.functions(raw["functions"], d["fields"])
+        d["functions"] = description.bindings
         if any(not f["resolved"] for f in d["functions"]):
             b.warnings.append("UNRESOLVED_FUNCTION")
 
@@ -203,7 +217,7 @@ def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
         d["aliases"] = aliases
 
     _scope(b, prev, "functions", o.includeFunctions, read_functions)
-    _scope(b, prev, "indexes", o.includeIndexes, lambda: _indexes(reader, b, prev))
+    _scope(b, prev, "indexes", o.includeIndexes, lambda: _indexes(reader, b, prev, description.lookup))
     _scope(b, prev, "aliases", o.includeAliases, read_aliases)
     _scope(
         b,
@@ -219,8 +233,9 @@ def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
 
     _observe(reader, b)
     if o.verifyCollectionIdentity:
-        current, _, final = _describe(reader, name)
-        if final != signature:
+        final = _describe(reader, name)
+        current = final.raw
+        if final.signature != signature:
             raise IncompleteMetadata("COLLECTION_CHANGED", "identity")
         if (
             o.includeAliases
