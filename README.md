@@ -63,6 +63,9 @@ ruff check src tests examples
 ruff format --check src tests examples
 ~~~
 
-The SDK suite skips when the optional `metadata` package is unavailable. In the worker, run `python -m unittest tests.test_workflow_sdk` from the checkout. The offline tests use in-memory protocol doubles and temporary SQLite files.
+The SDK tests run on ingestion 2.0.5.1 and 2.1.2.0 in dedicated CI jobs. The standalone CLI install
+may skip them. Use [the integration instructions](docs/integration.md) for real server tests and the
+[workflow configuration](docs/configuration.md#openmetadata-workflow) when upgrading an existing pipeline.
+In particular, set `includeCustomProperties: true` and `includeTables: true` before running the workflow.
 
 The connector is distributed under the [Apache License 2.0](LICENSE). OpenMetadata, Milvus and their SDKs are separate dependencies with their own licenses. [LoomAtlas](https://github.com/brody-0125/loomatlas) is a separate CC0 1.0 dataset.

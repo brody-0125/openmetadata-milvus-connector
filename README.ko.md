@@ -51,3 +51,7 @@ python examples/run_workflow.py local/workflow.yaml
 OpenMetadata 2.0.5, 수집 SDK 2.0.5.1, PyMilvus 2.6.19, Milvus 단독 서버 2.6.17과 2.5.27에서 확인했습니다. [검증 기록](docs/validation.md)은 리팩터링 전의 장시간 시험과 이후 기능 확인을 구분합니다.
 
 커넥터에는 [Apache 2.0](LICENSE)을 적용합니다. 직물 디자인을 주제로 독립 합성한 [LoomAtlas](https://github.com/brody-0125/loomatlas)는 별도 저장소에서 CC0 1.0으로 배포합니다.
+
+수집 SDK 2.0.5.1과 2.1.2.0의 회귀 시험을 CI에서 별도로 실행합니다. 기존 워크플로에는
+`includeCustomProperties: true`와 `includeTables: true`를 명시하세요.
+[워크플로 설정](docs/configuration.md#openmetadata-workflow)과 [실제 서버 통합 시험](docs/integration.md)에서 상세 절차를 확인할 수 있습니다.

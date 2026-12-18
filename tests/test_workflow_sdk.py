@@ -1,50 +1,60 @@
-"""Run inside the ingestion worker with python -m unittest tests.test_workflow_sdk."""
+"""Run with pytest inside a compatible OpenMetadata ingestion worker."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import unittest
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import create_autospec
 
-from om_milvus.config import Problem
+import pytest
 
+from om_milvus.errors import CatalogError, ConfigurationError
+from om_milvus.model import definition
+from om_milvus.projection import column
 
-@unittest.skipUnless(
-    importlib.util.find_spec("metadata"), "Requires an OpenMetadata ingestion environment"
+from .fakes import collection
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("metadata") is None, reason="Requires ingestion SDK"
 )
-class SDKTests(unittest.TestCase):
-    def setUp(self):
-        from om_milvus.source import MilvusSource
 
-        self.source = MilvusSource
-        state = TemporaryDirectory()
-        self.addCleanup(state.cleanup)
-        self.settings = {
-            "uri": "https://example.invalid:19530",
-            "instance": "lab",
-            "statePath": state.name + "/current.sqlite",
-            "authType": "none",
-            "timeout": "12",
-        }
-        self.client = Mock()
-        self.metadata = SimpleNamespace(client=self.client)
 
-    def configure(self, **pipeline):
-        from metadata.generated.schema.entity.services.connections.database.customDatabaseConnection import (
-            CustomDatabaseConnection,
-        )
-        from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline import (
-            DatabaseServiceMetadataPipeline,
-        )
+@pytest.fixture
+def metadata():
+    from metadata.ingestion.ometa.client import REST
 
+    return SimpleNamespace(client=create_autospec(REST, instance=True, spec_set=True))
+
+
+@pytest.fixture
+def connection_options(tmp_path):
+    return {
+        "uri": "https://example.invalid:19530",
+        "instance": "lab",
+        "statePath": str(tmp_path / "current.sqlite"),
+        "authType": "none",
+        "timeout": "12",
+    }
+
+
+@pytest.fixture
+def configure(connection_options, metadata):
+    from metadata.generated.schema.entity.services.connections.database.customDatabaseConnection import (
+        CustomDatabaseConnection,
+    )
+    from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline import (
+        DatabaseServiceMetadataPipeline,
+    )
+
+    from om_milvus.source import MilvusSource
+
+    def build(**pipeline):
         connection = CustomDatabaseConnection.model_validate(
             {
                 "type": "CustomDatabase",
                 "sourcePythonClass": "om_milvus.source.MilvusSource",
-                "connectionOptions": self.settings,
+                "connectionOptions": connection_options,
             }
         )
         settings = DatabaseServiceMetadataPipeline.model_validate(
@@ -62,86 +72,85 @@ class SDKTests(unittest.TestCase):
             "serviceConnection": {"config": connection.model_dump()},
             "sourceConfig": {"config": settings.model_dump()},
         }
-        return self.source.create(cfg, self.metadata, "example")
+        return MilvusSource.create(cfg, metadata, "example")
 
-    def test_official_filter_with_omitted_excludes(self):
-        src = self.configure(tableFilterPattern={"includes": [r"^samples\."]}, useFqnForFiltering=True)
-        self.assertTrue(src.options.useFqnForFiltering)
-        self.assertTrue(src.options.allowed("table", "items", "samples.trial.default.items"))
-        self.assertFalse(src.options.allowed("table", "items", "other.trial.default.items"))
+    return build
 
-    def test_workflow_and_cli_options_agree(self):
-        self.settings["tableFilterPattern"] = json.dumps({"includes": ["^orders$"]})
-        src = self.configure()
-        self.assertEqual(src.options.timeout, 12)
-        self.assertEqual(src.options.service, "samples")
-        self.assertTrue(src.options.allowed("table", "orders", "qualified"))
-        self.assertFalse(src.options.allowed("table", "other", "qualified"))
-        src.close()
-        self.client.close.assert_not_called()
 
-    def test_disable_workflow_owned_deletion_and_overrides(self):
-        for flag in (
-            "markDeletedTables",
-            "markDeletedSchemas",
-            "markDeletedDatabases",
-            "overrideMetadata",
-        ):
-            with self.subTest(flag=flag), self.assertRaises(Problem):
-                self.configure(**{flag: True})
+def test_official_filter_with_omitted_excludes(configure):
+    src = configure(tableFilterPattern={"includes": [r"^samples\."]}, useFqnForFiltering=True)
+    assert src.options.useFqnForFiltering
+    assert src.options.allowed("table", "items", "samples.trial.default.items")
+    assert not src.options.allowed("table", "items", "other.trial.default.items")
 
-    def test_unsupported_options_raise_before_any_network_calls(self):
-        self.settings["invalidSetting"] = "unexpected"
-        with self.assertRaises(Problem):
-            self.configure()
-        self.assertFalse(self.client.mock_calls)
 
-    def test_transport_limits_are_applied_to_each_sdk_request(self):
-        from om_milvus.source import SDKTransport
+def test_workflow_and_cli_options_agree(connection_options, configure, metadata):
+    connection_options["tableFilterPattern"] = json.dumps({"includes": ["^orders$"]})
+    src = configure()
+    assert src.options.timeout == 12 and src.options.service == "samples"
+    assert src.options.allowed("table", "orders", "qualified")
+    assert not src.options.allowed("table", "other", "qualified")
+    src.close()
+    assert not metadata.client.mock_calls
 
-        sdk = SDKTransport(self.metadata, 12)
-        self.client._request.return_value = SimpleNamespace(
-            status_code=200, content=b"{}", json=lambda: {}
-        )
-        self.assertEqual(sdk.request("GET", "/tables"), {})
-        self.client._request.assert_called_once_with("GET", "/tables", timeout=12, retries=0, raw=True)
-        sdk.request("PATCH", "/tables/uid", [{"op": "test", "path": "/version", "value": 0.1}])
-        opts = self.client._request.call_args.kwargs
-        self.assertEqual(opts["headers"]["Content-type"], "application/json-patch+json")
-        self.assertEqual(opts["retries"], 0)
-        self.assertEqual(json.loads(opts["data"])[0]["op"], "test")
 
-    def test_transport_never_turns_non_success_into_an_empty_object(self):
-        from om_milvus.errors import CatalogError
-        from om_milvus.source import SDKTransport
+@pytest.mark.parametrize(
+    "flag", ["markDeletedTables", "markDeletedSchemas", "markDeletedDatabases", "overrideMetadata"]
+)
+def test_disable_workflow_owned_deletion_and_overrides(configure, flag):
+    with pytest.raises(ConfigurationError, match="WORKFLOW_DELETION_OR_OVERRIDE_DISABLED"):
+        configure(**{flag: True})
 
-        sdk = SDKTransport(self.metadata, 12)
-        self.client._request.return_value = SimpleNamespace(status_code=503, content=b"private")
-        with self.assertRaises(CatalogError) as captured:
-            sdk.request("GET", "/tables")
-        self.assertTrue(captured.exception.retryable)
-        self.assertNotIn("private", str(captured.exception))
 
-    def test_filter_sources_cannot_be_combined_silently(self):
-        self.settings["tableFilterPattern"] = json.dumps({"includes": ["a"]})
-        with self.assertRaisesRegex(Problem, "AMBIGUOUS_FILTER"):
-            self.configure(tableFilterPattern={"includes": ["b"]})
+def test_unsupported_options_raise_before_any_network_calls(connection_options, configure, metadata):
+    connection_options["invalidSetting"] = "unexpected"
+    with pytest.raises(ConfigurationError, match="UNKNOWN_OPTION"):
+        configure()
+    assert not metadata.client.mock_calls
 
-    def test_generated_create_requests_validate(self):
-        from metadata.generated.schema.api.data.createTable import CreateTableRequest
 
-        from om_milvus.model import column, definition
-        from tests.fakes import collection
+def test_transport_limits_are_applied_to_each_sdk_request(metadata):
+    from om_milvus.source import SDKTransport
 
-        src = self.configure()
-        data = definition(collection(), "default", src.options)
-        request = CreateTableRequest.model_validate(
-            {
-                "name": "fabric",
-                "databaseSchema": "samples.default.default",
-                "columns": [column(f) for f in data["fields"]],
-                "extension": {"milvusDefinition": json.dumps(data)},
-            }
-        )
-        self.assertEqual(len(request.columns), 6)
-        self.assertEqual(request.columns[2].dataTypeDisplay, "FLOAT_VECTOR(1536)")
+    sdk = SDKTransport(metadata, 12)
+    metadata.client._request.return_value = SimpleNamespace(
+        status_code=200, content=b"{}", json=lambda: {}
+    )
+    assert sdk.request("GET", "/tables") == {}
+    metadata.client._request.assert_called_once_with("GET", "/tables", timeout=12, retries=0, raw=True)
+    sdk.request("PATCH", "/tables/uid", [{"op": "test", "path": "/version", "value": 0.1}])
+    opts = metadata.client._request.call_args.kwargs
+    assert opts["headers"]["Content-type"] == "application/json-patch+json"
+    assert opts["retries"] == 0 and json.loads(opts["data"])[0]["op"] == "test"
+
+
+def test_transport_never_turns_non_success_into_an_empty_object(metadata):
+    from om_milvus.source import SDKTransport
+
+    sdk = SDKTransport(metadata, 12)
+    metadata.client._request.return_value = SimpleNamespace(status_code=503, content=b"private")
+    with pytest.raises(CatalogError) as captured:
+        sdk.request("GET", "/tables")
+    assert captured.value.retryable and "private" not in str(captured.value)
+
+
+def test_filter_sources_cannot_be_combined_silently(configure, connection_options):
+    connection_options["tableFilterPattern"] = json.dumps({"includes": ["a"]})
+    with pytest.raises(ConfigurationError, match="AMBIGUOUS_FILTER"):
+        configure(tableFilterPattern={"includes": ["b"]})
+
+
+def test_generated_create_requests_validate(configure):
+    from metadata.generated.schema.api.data.createTable import CreateTableRequest
+
+    data = definition(collection(), "default", configure().options)
+    request = CreateTableRequest.model_validate(
+        {
+            "name": "fabric",
+            "databaseSchema": "samples.default.default",
+            "columns": [column(f) for f in data["fields"]],
+            "extension": {"milvusDefinition": json.dumps(data)},
+        }
+    )
+    assert len(request.columns) == 6
+    assert request.columns[2].dataTypeDisplay == "FLOAT_VECTOR(1536)"

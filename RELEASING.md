@@ -4,16 +4,12 @@ The package version is in `pyproject.toml`. A pull request or a default
 manual run of **Build and check Python distributions** builds the sdist and
 wheel, checks metadata with Twine, and tests the built wheel on Python 3.11
 and 3.12. These runs do not publish. They use offline protocol doubles, not
-live Milvus or OpenMetadata services. The optional OpenMetadata SDK tests
-run only in an environment with the compatible ingestion SDK; see
-[Validation](docs/validation.md).
+live Milvus or OpenMetadata services. Separate Python 3.12 jobs test the installed wheel with
+`openmetadata-ingestion==2.0.5.1` and `==2.1.2.0`. Each fails if its SDK suite skips or a required
+module is missing. The publish job depends on both SDK jobs as well as the standalone checks.
+For a local run follow [the SDK and integration guide](docs/integration.md). The server tests
+are opt-in and use disposable resources.
 
-For a separate Python 3.12 SDK smoke test, use the installed wheel and
-`openmetadata-ingestion==2.0.5.1`. A clean installation of that SDK may need
-an explicit `pytz` install to import the SDK. That is a worker/test dependency,
-not a standalone connector requirement. From the checkout, run
-`python -m unittest -q tests.test_workflow_sdk`. These tests use SDK types
-and local doubles, not live catalog writes.
 
 ## Configure Trusted Publishing once
 

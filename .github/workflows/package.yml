@@ -70,9 +70,41 @@ jobs:
           om-milvus --help
           python -m pytest -q -ra tests
 
+  sdk:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ingestion: ["2.0.5.1", "2.1.2.0"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+      - name: Verify the installed wheel with real ingestion models and status
+        env:
+          INGESTION: ${{ matrix.ingestion }}
+        run: |
+          wheels=("$PWD"/dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          python -m pip install "${wheels[0]}[test]" "openmetadata-ingestion==$INGESTION" pytz
+          python -m pip check
+          smoke="$(mktemp -d)"
+          cp -R tests examples "$smoke/"
+          cd "$smoke"
+          python -m pytest -q -ra tests/test_workflow_sdk.py tests/test_sdk_*.py --junitxml=sdk.xml
+          python "$GITHUB_WORKSPACE/.github/scripts/check_sdk_tests.py" sdk.xml
+
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
-    needs: [build, verify]
+    needs: [build, verify, sdk]
     runs-on: ubuntu-latest
     concurrency:
       group: pypi-${{ github.ref }}
