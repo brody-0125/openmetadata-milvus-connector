@@ -35,7 +35,7 @@ are opt-in and use disposable resources.
 
 1. Review a build-only run and approve the exact commit on `main`. Following
    the repository's PR workflow, prepare the desired version before tagging.
-2. Create the matching GitHub release tag, such as `v0.1.0`. In **Actions →
+2. Create the matching GitHub release tag, such as `v0.2.0`. In **Actions →
    Build and check Python distributions → Run workflow**, select that tag
    under **Tags**, then check **Publish the selected release tag to PyPI**.
    A branch, a different version tag, or a commit outside `main` cannot publish.
@@ -43,7 +43,7 @@ are opt-in and use disposable resources.
    page and install the exact version in a clean environment:
 
    ~~~sh
-   python -m pip install openmetadata-milvus-connector==0.1.0
+   python -m pip install openmetadata-milvus-connector==0.2.0
    om-milvus --help
    ~~~
 

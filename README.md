@@ -6,6 +6,20 @@ Discover Milvus collections in OpenMetadata and find the specific vector field t
 
 Milvus access is limited to metadata reads. The connector never loads a collection, queries rows, samples vectors or runs a similarity search. It writes catalog entities in OpenMetadata and keeps verified checkpoints in local SQLite.
 
+## Upgrade to 0.2.0
+
+~~~sh
+python -m pip install --upgrade openmetadata-milvus-connector==0.2.0
+om-milvus --help
+~~~
+
+Before restarting a workflow, set `includeTables: true` and `includeCustomProperties: true` in [the pipeline](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/examples/workflow.yaml). Define each filter once. Set `includeTags: false` to skip automatic tags. The worker must be able to read the configured source class and shared property definitions.
+
+- **Catalog integrity.** The connector checks service ownership, reserves aliases before writes and verifies nested column annotations before advancing a checkpoint. Duplicate lineage declarations produce one edge.
+- **Deletion recovery.** CLI soft deletion stays off by default. Retries, lost database visibility and even empty CLI filter mappings block deletion. After a lost response, the next run checks the catalog before retiring the pending operation. See [UUID approval and recovery](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/configuration.md#guarded-soft-deletion).
+- **Connections and diagnostics.** Private CA and mutual TLS settings are validated. Workflow status includes per-asset failures and warnings. Database workers close owned HTTP sessions when they finish.
+- **Large catalogs.** Candidate previews and search results have limits. Use `sync --candidate-report review.jsonl` to export the full review list. Field lookups reuse grouped index and function metadata.
+
 ## What you get
 
 - A Milvus database maps to one OpenMetadata database and a synthetic `default` schema. A collection becomes a table. Aliases remain references on that table.
@@ -54,7 +68,7 @@ Use the synchronous `metadata-rest` sink with batch size 1 and all deletion and 
 
 ## Compatibility and tests
 
-The tested stack uses OpenMetadata 2.0.5, ingestion 2.0.5.1, PyMilvus 2.6.19 and standalone Milvus 2.6.17 or 2.5.27. Feature exposure depends on the server. [Validation notes](docs/validation.md) distinguish the baseline reliability runs from the final functional checks.
+Functional tests covered OpenMetadata 2.1.2 and 2.0.5 with their matching ingestion SDKs, each against standalone Milvus 2.6.17 and 2.5.27 using PyMilvus 2.6.19. Feature exposure depends on the server. [Validation notes](docs/validation.md) distinguish the baseline reliability runs from the final functional checks.
 
 ~~~sh
 python -m pip install -e ".[test]"
