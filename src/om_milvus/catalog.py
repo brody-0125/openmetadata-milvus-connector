@@ -14,7 +14,7 @@ from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records
 from .errors import CatalogError, IncompleteMetadata, Problem
 from .errors import http_error as http_error
 from .model import compact, summary
-from .projection import annotations_preserved, column, columns_equal, merge_columns
+from .projection import annotations_preserved, column, columns_equal, complete_paths, merge_columns
 from .retry import read_with_retry
 from .transport import HTTP as HTTP
 
@@ -352,6 +352,9 @@ def previous(
             or not isinstance(prev.get("id"), str)
         ):
             raise ValueError
+        # Deletion recovery reads the identity and extension only, never replaces columns.
+        if not allow_deleted and not complete_paths(old.get("columns"), prev["fields"]):
+            raise IncompleteMetadata("INCOMPLETE_CATALOG_COLUMNS", "catalog")
         return prev
     except (ValueError, TypeError, KeyError):
         raise CatalogError("UNMANAGED_TABLE", "ownership") from None

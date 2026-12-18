@@ -74,3 +74,46 @@ def test_malformed_get_cannot_trigger_creation(options, api, directory, kind, fa
     assert report["status"] != "SUCCESS"
     assert report["issues"][0]["code"] in {"BAD_RESPONSE", "INVALID_ENTITY"}
     assert not api.writes
+
+
+@pytest.mark.parametrize("damage", ["drop", "nested", "duplicate", "nested_duplicate"])
+def test_incomplete_column_lookup_cannot_replace_curated_metadata(options, directory, api, raw, damage):
+    raw["fields"].append(
+        field(
+            "tiles",
+            301,
+            22,
+            element_type=201,
+            struct_fields=[dense("patch", 302, 64), field("seq", 303, 5)],
+        )
+    )
+
+    def run():
+        return Engine(options, Catalog(api), factory=directory.factory).run()
+
+    first = run()
+    assert first["status"] == "SUCCESS"
+    api.table()["columns"][0]["description"] = "manual"
+    api.table()["columns"][-1]["children"][0]["description"] = "manual nested"
+    api.calls.clear()
+
+    def damage_once(method, path, result):
+        if method == "GET" and path.startswith("/tables/name/"):
+            columns = result["columns"]
+            if damage.startswith("nested"):
+                columns = columns[-1]["children"]
+            if damage.endswith("duplicate"):
+                columns[0] = columns[1]
+            else:
+                columns.pop(0)
+            api.after = lambda *_: None
+
+    api.after = damage_once
+    report = run()
+    assert not api.writes and report["status"] != "SUCCESS"
+    assert report["issues"][0]["code"] == "INCOMPLETE_CATALOG_COLUMNS"
+    with exclusive(options.statePath) as conn:
+        assert conn.execute("SELECT run FROM asset").fetchone()[0] == first["runId"]
+    assert api.table()["columns"][0]["description"] == "manual"
+    assert api.table()["columns"][-1]["children"][0]["description"] == "manual nested"
+    assert run()["status"] == "SUCCESS"

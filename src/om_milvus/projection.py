@@ -50,6 +50,29 @@ def column(f: dict) -> dict:
     return c
 
 
+def complete_paths(columns: object, fields: object) -> bool:
+    """Require one stored column per prior field, including nested siblings."""
+    if not isinstance(columns, list) or not isinstance(fields, list) or len(columns) != len(fields):
+        return False
+    previous: dict[str, Metadata] = {}
+    for field in fields:
+        if not isinstance(field, dict) or not isinstance(field.get("name"), str):
+            return False
+        previous[field["name"]] = field
+    if len(previous) != len(fields):
+        return False
+    for current in columns:
+        if not isinstance(current, dict) or not isinstance(current.get("name"), str):
+            return False
+        original = previous.pop(current["name"], None)
+        if original is None:
+            return False
+        children = current.get("children")
+        if not complete_paths([] if children is None else children, original.get("children", [])):
+            return False
+    return not previous
+
+
 def columns_equal(
     stored: list[Metadata], desired: list[Metadata], *, descriptions: bool = False
 ) -> bool:
