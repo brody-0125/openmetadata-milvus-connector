@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from dataclasses import replace
@@ -76,12 +77,20 @@ def collections(sandbox):
             owned[name] = client.describe_collection(name, timeout=15)["collection_id"]
         yield list(owned)
     finally:
+        failures = []
         try:
             for name, cid in owned.items():
-                if client.describe_collection(name, timeout=15)["collection_id"] == cid:
+                try:
+                    if client.describe_collection(name, timeout=15)["collection_id"] != cid:
+                        failures.append(name + " (identity changed)")
+                        continue
                     client.drop_collection(name, timeout=15)
+                except Exception as error:
+                    failures.append(f"{name} ({type(error).__name__})")
         finally:
             client.close()
+        if failures:
+            pytest.fail("Collection cleanup failed for " + ", ".join(failures))
 
 
 def _workflow(o, names):
@@ -183,3 +192,33 @@ def test_real_catalog_recovers_lost_delete_response_with_simulated_source(sandbo
     assert report["deletion"]["recovered"] == 1 and report["deletion"]["deleted"] == 0
     assert report["events"] == {"SOFT_DELETED": 1}
     assert run(catalog)["events"] == {}
+
+
+def test_live_explicit_lineage_verified_once_per_target(sandbox, collections, tmp_path):
+    o, catalog = sandbox
+    source, target = collections
+    scoped = replace(o, tableFilterPattern={"includes": ["^(" + "|".join(collections) + ")$"]})
+    assert Engine(scoped, catalog).run()["status"] == "SUCCESS"
+    upstream = fqn(o.service, "default", "default", source)
+    downstream = fqn(o.service, "default", "default", target)
+    registry = tmp_path / "registry.json"
+    declaration = {"path": ["pattern"], "upstream": upstream}
+    registry.write_text(json.dumps({downstream: [declaration, declaration]}), encoding="utf-8")
+    configured = replace(scoped, registryPath=str(registry), enableLineage=True)
+
+    class Writes(Catalog):
+        edges = 0
+
+        def request(self, method, path, *args, **kwargs):
+            if method == "PUT" and path == "/lineage":
+                self.edges += 1
+            return super().request(method, path, *args, **kwargs)
+
+    writes = Writes(catalog.transport)
+    for _ in range(2):
+        result = Engine(configured, writes).run()
+        assert result["status"] == "SUCCESS", result["issues"]
+        assert writes.edges == 1
+    saved = catalog.read(downstream)
+    graph = catalog.request("GET", f"/lineage/table/{saved['id']}?upstreamDepth=1&downstreamDepth=0")
+    assert [e["fromEntity"] for e in graph["upstreamEdges"]] == [catalog.read(upstream)["id"]]

@@ -345,7 +345,10 @@ class MemoryCatalog:
             return {"upstreamEdges": self.edges}
         if key == "lineage" and method == "PUT":
             edge = data["edge"]
-            self.edges.append({k: edge[k]["id"] for k in ("fromEntity", "toEntity")})
+            stored = {k: edge[k]["id"] for k in ("fromEntity", "toEntity")}
+            if "lineageDetails" in edge:
+                stored["lineageDetails"] = edge["lineageDetails"]
+            self.edges.append(stored)
             return {}
         kind, uid = key.rsplit("/", 1)
         obj = next((v for (k, n), v in self.objects.items() if k == kind and v["id"] == uid), None)

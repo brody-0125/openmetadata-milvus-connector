@@ -91,3 +91,62 @@ def test_recompute_owned_tags_without_removing_manual_tags(options, directory, a
         "MilvusVector.BINARY_VECTOR",
     }
     assert len(final) == 5
+
+
+def test_lineage_deduplicates_declarations_and_rechecks_all_edges(options, directory, api, tmp_path):
+    pipeline = api.add("pipelines", "jobs.embedding")
+    for name in ("first", "second"):
+        api.add("tables", "other.db.default." + name)
+    declarations = [
+        {"path": [field], "upstream": "other.db.default." + table, "pipeline": "jobs.embedding"}
+        for field in ("pattern", "tone")
+        for table in ("first", "second")
+    ]
+    o = replace(declare(options, tmp_path, declarations), enableLineage=True)
+    for iteration in (0, 1):
+        api.calls.clear()
+        result = Engine(o, Catalog(api), factory=directory.factory).run()
+        assert result["status"] == "SUCCESS"
+        assert len(api.edges) == 2
+        assert all(e["lineageDetails"]["pipeline"]["id"] == pipeline["id"] for e in api.edges)
+        assert api.writes.count(("PUT", "/lineage")) == (0 if iteration else 2)
+        reads = [path for method, path in api.calls if method == "GET"]
+        assert sum(p.startswith("/lineage/table/") for p in reads) == (1 if iteration else 2)
+        assert sum(p.startswith("/tables/name/other.") for p in reads) == 2
+        assert sum(p.startswith("/pipelines/name/") for p in reads) == 1
+
+
+@pytest.mark.parametrize("failure", ["conflict", "unknown", "lost", "malformed"])
+def test_lineage_preflight_and_combined_readback(options, directory, api, tmp_path, failure):
+    api.add("tables", "other.db.default.one")
+    api.add("tables", "other.db.default.two")
+    api.add("pipelines", "jobs.embedding")
+    api.add("pipelines", "jobs.conflict")
+    one = {"path": ["tone"], "upstream": "other.db.default.one", "pipeline": "jobs.embedding"}
+    two = {"path": ["pattern"], "upstream": "other.db.default.two"}
+    if failure == "conflict":
+        two.update(upstream=one["upstream"], pipeline="jobs.conflict")
+    if failure == "unknown":
+        two["upstream"] = "missing.db.default.source"
+
+    def damage(method, path, data):
+        if method == "GET" and path.startswith("/lineage/"):
+            if failure == "lost" and data["upstreamEdges"]:
+                data["upstreamEdges"].pop(0)
+            if failure == "malformed":
+                data["upstreamEdges"] = None
+
+    api.after = damage
+    o = replace(declare(options, tmp_path, [one, two]), enableLineage=True)
+    report = Engine(o, Catalog(api), factory=directory.factory).run()
+    assert report["status"] != "SUCCESS" and not report["succeeded"]
+    assert len(api.edges) == (2 if failure == "lost" else 0)
+    assert (
+        report["issues"][0]["code"]
+        == {
+            "conflict": "LINEAGE_PIPELINE_CONFLICT",
+            "unknown": "UPSTREAM_NOT_RESOLVED",
+            "lost": "LINEAGE_READBACK",
+            "malformed": "LINEAGE_READBACK",
+        }[failure]
+    )

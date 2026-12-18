@@ -45,4 +45,7 @@ be stable on repeat, with the annotation intact.
 
 The second case uses a real catalog with a simulated two-collection source. It drops the response
 to a committed catalog soft delete. A later read must retire the pending operation once without
-repeating the DELETE. Neither case needs production rows or a vector corpus.
+repeating the DELETE. The third case runs against both services and submits the same upstream
+declaration twice. The connector must write a single table-level edge and leave it unchanged on
+repeat. The catalog identity must be allowed to manage lineage. No case needs production rows
+or a vector corpus.

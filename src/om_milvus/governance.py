@@ -144,44 +144,74 @@ def tag_labels(old: Metadata | None, bundle: Bundle, o: Options) -> list[Metadat
     return items
 
 
+def _upstream_edges(catalog: Catalog, target: str) -> dict[str, str | None]:
+    path = "/lineage/table/" + target + "?upstreamDepth=1&downstreamDepth=0"
+    result = catalog.request("GET", path)
+    if not result or not isinstance(result.get("upstreamEdges"), list):
+        raise CatalogError("LINEAGE_READBACK", "lineage")
+    found: dict[str, str | None] = {}
+    for edge in result["upstreamEdges"]:
+        if edge["toEntity"] != target:
+            continue
+        key = edge["fromEntity"]
+        value = ((edge.get("lineageDetails") or {}).get("pipeline") or {}).get("id")
+        if key in found and value != found[key]:
+            raise IncompleteMetadata("LINEAGE_PIPELINE_CONFLICT", "lineage")
+        found[key] = value
+    return found
+
+
+def _resolve_edges(catalog: Catalog, target: str, bundle: Bundle) -> dict[str, str | None]:
+    tables: dict[str, str] = {}
+    pipelines: dict[str, str] = {}
+    expected: dict[str, str | None] = {}
+    for declaration in bundle.data.get("declarations", []):
+        upstream = declaration.get("upstream")
+        if not upstream:
+            continue
+        if upstream not in tables:
+            source = catalog.get("tables", upstream)
+            if not source or source["id"] == target:
+                raise CatalogError("UPSTREAM_NOT_RESOLVED", "lineage")
+            tables[upstream] = source["id"]
+        key = tables[upstream]
+        pipeline = declaration.get("pipeline")
+        if pipeline and pipeline not in pipelines:
+            item = catalog.get("pipelines", pipeline)
+            if not item:
+                raise CatalogError("PIPELINE_NOT_RESOLVED", "lineage")
+            pipelines[pipeline] = item["id"]
+        value = pipelines[pipeline] if pipeline else None
+        if expected.get(key) and value and value != expected[key]:
+            raise IncompleteMetadata("LINEAGE_PIPELINE_CONFLICT", "lineage")
+        expected[key] = value or expected.get(key)
+    return expected
+
+
 def lineage(catalog: Catalog, entity: Metadata, bundle: Bundle, o: Options) -> None:
     if not o.enableLineage:
         return
-    for r in bundle.data.get("declarations", []):
-        if not r.get("upstream"):
-            continue
-        src = catalog.get("tables", r["upstream"])
-        if not src or src["id"] == entity["id"]:
-            raise CatalogError("UPSTREAM_NOT_RESOLVED", "lineage")
-        edge = {
-            "fromEntity": {"id": src["id"], "type": "table"},
-            "toEntity": {"id": entity["id"], "type": "table"},
-        }
-        if r.get("pipeline"):
-            pipeline = catalog.get("pipelines", r["pipeline"])
-            if not pipeline:
-                raise CatalogError("PIPELINE_NOT_RESOLVED", "lineage")
-            edge["lineageDetails"] = {"pipeline": {"type": "pipeline", "id": pipeline["id"]}}
-        path = "/lineage/table/" + entity["id"] + "?upstreamDepth=1&downstreamDepth=0"
-        if not _present(catalog, path, edge):
-            catalog.request("PUT", "/lineage", {"edge": edge})
-            if not _present(catalog, path, edge):
-                raise CatalogError("LINEAGE_READBACK", "lineage")
-
-
-def _present(catalog: Catalog, path: str, edge: Metadata) -> bool:
-    expected = edge.get("lineageDetails", {}).get("pipeline", {}).get("id")
-    result = catalog.request("GET", path)
-    if not result:
-        raise CatalogError("LINEAGE_READBACK", "lineage")
-    for candidate in result.get("upstreamEdges", []):
-        if (candidate["fromEntity"], candidate["toEntity"]) != (
-            edge["fromEntity"]["id"],
-            edge["toEntity"]["id"],
-        ):
-            continue
-        details = candidate.get("lineageDetails") or {}
-        if expected and (details.get("pipeline") or {}).get("id") != expected:
+    target = entity["id"]
+    expected = _resolve_edges(catalog, target, bundle)
+    if not expected:
+        return
+    existing = _upstream_edges(catalog, target)
+    missing = []
+    for key, pipeline in expected.items():
+        if key not in existing:
+            missing.append(key)
+        elif pipeline and pipeline != existing[key]:
             raise IncompleteMetadata("LINEAGE_PIPELINE_CONFLICT", "lineage")
-        return True
-    return False
+    for key in missing:
+        edge: Metadata = {
+            "fromEntity": {"id": key, "type": "table"},
+            "toEntity": {"id": target, "type": "table"},
+        }
+        if expected[key]:
+            edge["lineageDetails"] = {"pipeline": {"type": "pipeline", "id": expected[key]}}
+        catalog.request("PUT", "/lineage", {"edge": edge})
+    if missing:
+        actual = _upstream_edges(catalog, target)
+        for key, pipeline in expected.items():
+            if key not in actual or (pipeline and actual[key] != pipeline):
+                raise CatalogError("LINEAGE_READBACK", "lineage")
