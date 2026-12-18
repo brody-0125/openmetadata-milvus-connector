@@ -67,3 +67,50 @@ def test_cli_distinguishes_run_failure_from_config_failure(directory, api, monke
     assert cli.main([*config, "sync"]) == 1
     out = capsys.readouterr().out
     assert json.loads(out)["status"] == "FAILED" and "CANARY" not in out
+
+
+def test_cli_search_window_is_continuable(options, directory, api, monkeypatch, config, capsys):
+    assert Engine(options, Catalog(api), factory=directory.factory).run()["status"] == "SUCCESS"
+    api.close = lambda: None
+    monkeypatch.setattr(cli, "HTTP", lambda *a, **kw: api)
+    args = [*config, "search", "--limit", "2"]
+    assert cli.main(args) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert len(first["matches"]) == 2 and first["nextOffset"] == 2
+    assert cli.main([*args, "--offset", "2"]) == 0
+    last = json.loads(capsys.readouterr().out)
+    assert last["nextOffset"] is None
+    assert len({tuple(v["field"]) for v in first["matches"] + last["matches"]}) == 4
+    assert cli.main([*config, "search", "--limit", "10001"]) == 2
+
+
+def test_review_file_is_complete_and_cannot_approve_or_overwrite(
+    tmp_path, directory, api, monkeypatch, config, capsys
+):
+    from .fakes import collection
+
+    api.close = lambda: None
+    monkeypatch.setattr(cli, "HTTP", lambda *a, **kw: api)
+    monkeypatch.setattr(cli, "Engine", lambda o, c, **kw: Engine(o, c, factory=directory.factory, **kw))
+    cfg = tmp_path / "sample.yaml"
+    content = yaml.safe_load(cfg.read_text())
+    content["connector"].update(markDeletedTables=True, visibilityKey="fixture", maxDeletesPerRun=1)
+    cfg.write_text(yaml.safe_dump(content))
+    for i in range(2):
+        directory.databases["default"][f"gone_{i}"] = collection(f"gone_{i}", i + 11)
+    assert cli.main([*config, "sync"]) == 0
+    for i in range(2):
+        del directory.databases["default"][f"gone_{i}"]
+    assert cli.main([*config, "sync"]) == 0
+    capsys.readouterr()
+    path = tmp_path / "review.jsonl"
+    args = [*config, "sync", "--candidate-report", str(path)]
+    assert cli.main(args) == 0
+    plan = json.loads(capsys.readouterr().out)["deletion"]
+    assert plan["truncated"] and len(plan["tables"]) == 1
+    assert [json.loads(line)["id"] for line in path.read_text().splitlines()] == [
+        api.table(f"gone_{i}")["id"] for i in range(2)
+    ]
+    assert cli.main(args) == 2
+    assert cli.main([*args, "--approve-table-id", "not-authorized"]) == 2
+    assert not any(m == "DELETE" for m, _ in api.writes)

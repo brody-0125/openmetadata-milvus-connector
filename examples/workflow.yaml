@@ -19,6 +19,9 @@ source:
   sourceConfig:
     config:
       type: DatabaseMetadata
+      includeTables: true
+      includeCustomProperties: true
+      includeTags: true
       tableFilterPattern:
         includes:
           - '^loom_20000(_text)?$'

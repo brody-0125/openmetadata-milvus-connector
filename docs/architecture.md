@@ -72,3 +72,16 @@ For databases with a known inventory, `discovered = excluded + succeeded + parti
 3. After a lost response, rerun the same configuration. The connector compares current catalog identity and definitions before issuing new writes. A different table UUID, a different collection ID or a missing ownership definition requires operator review. There is no automatic claim of existing unmanaged tables.
 4. For `CURATED_FIELD_CONFLICT`, preserve or migrate the affected annotations explicitly before resuming. For `REGISTRY_REBIND_REQUIRED`, inspect the new vector and either pin its reviewed `fieldId` or remove the declaration. A rename candidate keeps the earlier catalog table for review.
 5. If database visibility shrinks, investigate roles and listing behavior. After a deliberate permanent scope change, use a reviewed new state path and visibility key to establish a new baseline. Never clear state as a shortcut to approve a delete.
+
+## Alias ownership during interrupted writes
+
+The coordinator reserves a new alias in SQLite before queuing a REST write or
+yielding a record to the SDK sink. A lost acknowledgement, failed lineage write
+or process exit keeps the reservation. It does not advance the asset checkpoint.
+A transfer waits for verified removal on the former owner or a matching, approved
+soft-delete tombstone. Include the old collection in a clean run to retire a stale
+reservation. A filtered or missing owner alone cannot release it.
+
+With deletion enabled, recovery verifies the pending operation after service
+validation and before publication. Recovery never repeats DELETE. A recovery run
+cannot approve a second deletion, and a new absence streak must follow.

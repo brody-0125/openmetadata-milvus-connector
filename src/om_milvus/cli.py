@@ -12,6 +12,7 @@ import yaml
 
 from .catalog import DEFINITION, Catalog
 from .config import Options
+from .contracts import Metadata
 from .engine import Engine
 from .errors import ConfigurationError, Problem
 from .model import compact, matching
@@ -35,7 +36,14 @@ def parser() -> argparse.ArgumentParser:
         default=[],
         help="Explicit catalog UUID, only for configured soft deletion",
     )
+    sync.add_argument(
+        "--candidate-report",
+        type=Path,
+        help="Write the complete review list to a new JSONL file, without approvals",
+    )
     search = cmds.add_parser("search", help="Match properties on one vector field in catalog metadata")
+    search.add_argument("--limit", type=int, default=1000, help="Maximum returned matches (1 to 10000)")
+    search.add_argument("--offset", type=int, default=0, help="Skip this many matching fields")
     search.add_argument("--dimension", type=int)
     for flag in ("vector-type", "metric", "algorithm", "function"):
         search.add_argument("--" + flag)
@@ -44,7 +52,11 @@ def parser() -> argparse.ArgumentParser:
 
 def load(path: Path) -> tuple[Options, dict]:
     try:
-        cfg = yaml.safe_load(path.read_text("utf-8"))
+        with path.open("rb") as stream:
+            raw = stream.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ConfigurationError("CONFIGURATION_LIMIT")
+        cfg = yaml.safe_load(raw.decode("utf-8"))
         if not isinstance(cfg, dict) or set(cfg) - {"connector", "catalog"}:
             raise ConfigurationError("UNKNOWN_SECTION")
         o = Options.parse(cfg["connector"])
@@ -80,8 +92,27 @@ def execute(args: argparse.Namespace) -> dict:
             cat.init(o.service)
             return {"service": o.service, "status": "READY"}
         if args.command == "sync":
-            return Engine(o, cat, approved=args.approve_table_id).run()
-        result = []
+            if args.candidate_report is None:
+                return Engine(o, cat, approved=args.approve_table_id).run()
+            if (
+                args.approve_table_id
+                or not o.markDeletedTables
+                or args.candidate_report.resolve() == Path(o.statePath).resolve()
+            ):
+                raise ConfigurationError("INVALID_CANDIDATE_REPORT")
+            try:
+                with args.candidate_report.open("x", encoding="utf-8") as report:
+
+                    def emit(key: str, table_id: str) -> None:
+                        report.write(compact({"table": key, "id": table_id}) + "\n")
+
+                    return Engine(o, cat, on_candidate=emit).run()
+            except OSError:
+                raise ConfigurationError("CANDIDATE_REPORT_UNAVAILABLE") from None
+        if not 1 <= args.limit <= 10_000 or args.offset < 0:
+            raise ConfigurationError("INVALID_SEARCH_WINDOW")
+        skip = args.offset
+        result: list[Metadata] = []
         for t in cat.scan(o.service):
             definition = (t.get("extension") or {}).get(DEFINITION)
             if not definition:
@@ -97,6 +128,11 @@ def execute(args: argparse.Namespace) -> dict:
                 algorithm=args.algorithm,
                 function=args.function,
             ):
+                if skip:
+                    skip -= 1
+                    continue
+                if len(result) == args.limit:
+                    return {"matches": result, "nextOffset": args.offset + len(result)}
                 result.append(
                     {
                         "table": t["fullyQualifiedName"],
@@ -106,7 +142,7 @@ def execute(args: argparse.Namespace) -> dict:
                         "unit": v.get("unit"),
                     }
                 )
-        return {"matches": result}
+        return {"matches": result, "nextOffset": None}
     finally:
         transport.close()
 

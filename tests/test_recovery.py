@@ -200,3 +200,40 @@ def test_readback_is_required_and_stale_write_rejected(options, directory, api, 
     assert rep["issues"][0]["code"] == "HTTP_409"
     assert api.table()["description"] == "viewer edit"
     assert api.table()["extension"] == old["extension"]
+
+
+@pytest.mark.parametrize("pattern", [{}, {"includes": [], "excludes": []}, {"includes": [".*"]}])
+def test_even_explicit_empty_cli_filters_hold_deletion(protected, directory, api, pattern):
+    tid = api.table()["id"]
+    del directory.databases["default"]["fabric"]
+    opts = replace(protected, tableFilterPattern=pattern)
+    for _ in range(4):
+        result = sync(opts, directory, api, [tid])
+        assert result["deletion"]["reason"] == "SCOPE_UNCERTAIN"
+    assert not deleted(api)
+
+
+def test_all_preflights_share_one_reader_per_database(options, directory, api, monkeypatch):
+    from .fakes import Connection
+
+    o = replace(options, markDeletedTables=True, maxDeletesPerRun=4, visibilityKey="review")
+    database = directory.databases["default"]
+    for n in range(4):
+        database[f"old_{n}"] = collection(f"old_{n}", cid=100 + n)
+    assert sync(o, directory, api)["succeeded"] == 5
+    approved = [api.table(f"old_{n}")["id"] for n in range(4)]
+    for n in range(4):
+        del database[f"old_{n}"]
+    assert not sync(o, directory, api)["deletion"]["deleted"]
+    checked = []
+    original = Connection.has_collection
+
+    def record(self, **params):
+        assert not deleted(api)
+        checked.append(self)
+        return original(self, **params)
+
+    monkeypatch.setattr(Connection, "has_collection", record)
+    assert sync(o, directory, api, approved)["deletion"]["deleted"] == 4
+    assert len(checked) == 4 and len(set(checked)) == 1
+    assert checked[0].closed

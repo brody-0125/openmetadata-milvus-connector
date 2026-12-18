@@ -33,6 +33,7 @@ jobs:
           python -m pip install build twine
           python -m build
           python -m twine check --strict dist/*
+          python .github/scripts/check_sdist.py dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: python-distributions
@@ -69,10 +70,53 @@ jobs:
           cd "$smoke"
           om-milvus --help
           python -m pytest -q -ra tests
+      - name: Type-check the production source, SDK read port and fake
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m pip install "mypy>=1.15,<2" types-requests types-PyYAML
+          python -m mypy
+          python -m ruff check src tests
+          python -m ruff check src --select ANN --ignore ANN401
+
+  sdk:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ingestion: ["2.0.5.1", "2.1.2.0"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/
+      - name: Verify the installed wheel with real ingestion models and status
+        env:
+          INGESTION: ${{ matrix.ingestion }}
+        run: |
+          wheels=("$PWD"/dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          python -m pip install "${wheels[0]}[test]" "openmetadata-ingestion==$INGESTION" pytz
+          python -m pip check
+          smoke="$(mktemp -d)"
+          cp -R tests examples "$smoke/"
+          cd "$smoke"
+          python -m pytest -q -ra tests/test_workflow_sdk.py tests/test_sdk_*.py --junitxml=sdk.xml
+          python "$GITHUB_WORKSPACE/.github/scripts/check_sdk_tests.py" sdk.xml
+      - name: Check request and diagnostic types against the installed SDK
+        run: |
+          python -m pip install "mypy>=1.15,<2"
+          python -m mypy --config-file .github/scripts/sdk_mypy.ini src/om_milvus/source.py tests/typing_sdk.py
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
-    needs: [build, verify]
+    needs: [build, verify, sdk]
     runs-on: ubuntu-latest
     concurrency:
       group: pypi-${{ github.ref }}

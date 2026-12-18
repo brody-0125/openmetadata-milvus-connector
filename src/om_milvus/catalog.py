@@ -5,15 +5,16 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from contextlib import ExitStack
 from typing import Any
 from urllib.parse import quote
 
 from .config import service_name
-from .contracts import CatalogTransport, Create, Metadata, Records
+from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records, VerifiedRecords
 from .errors import CatalogError, IncompleteMetadata, Problem
 from .errors import http_error as http_error
 from .model import compact, summary
-from .projection import column, columns_equal, merge_columns
+from .projection import annotations_preserved, column, columns_equal, complete_paths, merge_columns
 from .retry import read_with_retry
 from .transport import HTTP as HTTP
 
@@ -28,19 +29,19 @@ PROPERTIES = {
 }
 
 
-def fqn(*parts):
+def fqn(*parts: str) -> str:
     try:
         from metadata.utils.fqn import quote_name
     except ImportError:
 
-        def quote_name(n):
+        def quote_name(n: str) -> str:
             return f'"{n}"' if "." in n else n
 
     return ".".join(quote_name(p) for p in parts)
 
 
 class Catalog:
-    def __init__(self, transport: CatalogTransport, attempts: int = 0):
+    def __init__(self, transport: CatalogTransport, attempts: int = 0) -> None:
         self.transport = transport
         self.attempts = attempts
         self.calls = 0
@@ -50,17 +51,20 @@ class Catalog:
     def request(
         self, method: str, path: str, data: Any = None, *, missing: bool = False
     ) -> Metadata | None:
-        def send():
+        def send() -> Metadata | None:
             with self.lock:
                 self.calls += 1
             try:
-                return self.transport.request(method, path, data)
+                response = self.transport.request(method, path, data)
+                if method == "GET" and (not isinstance(response, dict) or not response):
+                    raise CatalogError("BAD_RESPONSE", "lookup")
+                return response
             except Problem as ex:
                 if missing and ex.code == "HTTP_404":
                     return None
                 raise
 
-        def retried():
+        def retried() -> None:
             with self.lock:
                 self.retries += 1
 
@@ -68,38 +72,102 @@ class Catalog:
             return read_with_retry(send, self.attempts, retried)
         return send()
 
+    def bind_worker(self, cleanup: ExitStack) -> None:
+        if isinstance(self.transport, HTTP):
+            self.transport.bind_worker(cleanup)
+
     def get(self, kind: str, key: str, fields: str = "") -> Metadata | None:
         query = "?fields=" + fields if fields else ""
-        return self.request("GET", f"/{kind}/name/{quote(key, safe='')}{query}", missing=True)
+        row = self.request("GET", f"/{kind}/name/{quote(key, safe='')}{query}", missing=True)
+        if row is not None and (
+            not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("deleted")
+            or (kind == "metadata/types" and row.get("name") != key)
+            or (
+                kind in {"databases", "databaseSchemas", "tables", "pipelines"}
+                and row.get("fullyQualifiedName") != key
+            )
+        ):
+            raise CatalogError("INVALID_ENTITY", "lookup")
+        return row
 
-    def init(self, service: str, *, register: bool = True) -> str:
-        """Explicit, idempotent, never repurpose a property with a different type."""
-        service_name(service)
-        string = self.get("metadata/types", "string")
+    def _service(self, service: str) -> str | None:
+        key = quote(fqn(service), safe="")
+        row = self.request(
+            "GET", f"/services/databaseServices/name/{key}?fields=connection&include=all", missing=True
+        )
+        if row is None:
+            return None
+        if (
+            row.get("serviceType") != "CustomDatabase"
+            or row.get("deleted")
+            or row.get("name") != service
+            or not isinstance(row.get("id"), str)
+            or not row["id"]
+        ):
+            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        connection = row.get("connection")
+        cfg = connection.get("config") if isinstance(connection, dict) else None
+        if (
+            not isinstance(cfg, dict)
+            or cfg.get("type") != "CustomDatabase"
+            or cfg.get("sourcePythonClass") != SOURCE_CLASS
+        ):
+            raise CatalogError("SERVICE_OWNERSHIP_UNVERIFIED", "bootstrap")
+        return str(row["id"])
+
+    def _missing_properties(self, string_id: str) -> list[tuple[str, Metadata]]:
+        missing = []
         for entity, properties in PROPERTIES.items():
             obj = self.get("metadata/types", entity, "customProperties")
-            if not obj or not string:
+            if not obj or not obj.get("id"):
                 raise CatalogError("MISSING_CATALOG_TYPE", "bootstrap")
+            known = obj.get("customProperties")
+            if known is None:
+                known = []
+            if not isinstance(known, list) or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("name"), str)
+                or not item["name"]
+                or not isinstance(item.get("propertyType"), dict)
+                or not isinstance(item["propertyType"].get("id"), str)
+                or not item["propertyType"]["id"]
+                for item in known
+            ):
+                raise CatalogError("INVALID_CATALOG_PROPERTIES", "bootstrap")
             for key, desc in properties.items():
-                existing = next((p for p in obj.get("customProperties", []) if p["name"] == key), None)
-                if existing is None and register:
-                    self.request(
-                        "PUT",
-                        "/metadata/types/" + obj["id"],
-                        {
-                            "name": key,
-                            "description": desc,
-                            "propertyType": {"id": string["id"], "type": "type"},
-                        },
+                existing = [p for p in known if p.get("name") == key]
+                if not existing:
+                    missing.append(
+                        (
+                            obj["id"],
+                            {
+                                "name": key,
+                                "description": desc,
+                                "propertyType": {"id": string_id, "type": "type"},
+                            },
+                        )
                     )
-                    reread = self.get("metadata/types", entity, "customProperties")
-                    existing = next(
-                        (p for p in reread.get("customProperties", []) if p["name"] == key), None
-                    )
-                if not existing or str(existing["propertyType"]["id"]) != str(string["id"]):
+                elif (
+                    len(existing) != 1 or (existing[0].get("propertyType") or {}).get("id") != string_id
+                ):
                     raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
-        obj = self.get("services/databaseServices", fqn(service))
-        if not obj and register:
+        return missing
+
+    def init(self, service: str, *, register: bool = True) -> str:
+        """Preflight ownership and all shared definitions before any mutation."""
+        service_name(service)
+        owner = self._service(service)
+        if owner is None and not register:
+            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        string = self.get("metadata/types", "string")
+        if not string or not string.get("id"):
+            raise CatalogError("MISSING_CATALOG_TYPE", "bootstrap")
+        missing = self._missing_properties(string["id"])
+        if missing and not register:
+            raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
+        if owner is None:
             self.request(
                 "POST",
                 "/services/databaseServices",
@@ -107,22 +175,23 @@ class Catalog:
                     "name": service,
                     "serviceType": "CustomDatabase",
                     "connection": {
-                        "config": {
-                            "type": "CustomDatabase",
-                            "sourcePythonClass": "om_milvus.source.MilvusSource",
-                        }
+                        "config": {"type": "CustomDatabase", "sourcePythonClass": SOURCE_CLASS}
                     },
                 },
             )
-            obj = self.get("services/databaseServices", fqn(service))
-        if not obj or obj["serviceType"] != "CustomDatabase" or obj.get("deleted"):
-            raise CatalogError("SERVICE_NOT_READY", "bootstrap")
-        return obj["id"]
+            owner = self._service(service)
+            if owner is None:
+                raise CatalogError("SERVICE_NOT_READY", "bootstrap")
+        for entity_id, prop in missing:
+            self.request("PUT", "/metadata/types/" + entity_id, prop)
+        if missing and self._missing_properties(string["id"]):
+            raise CatalogError("MISSING_OR_INCOMPATIBLE_PROPERTY", "bootstrap")
+        return owner
 
-    def create(self, record: Create):
+    def create(self, record: Create) -> None:
         self.request("POST", "/" + record.kind, record.data)
 
-    def patch(self, kind, old, changes):
+    def patch(self, kind: str, old: Metadata, changes: list[Metadata]) -> None:
         if changes:
             # Server-side JSON Patch tests reject writes against a stale observed version.
             guard = [{"op": "test", "path": "/version", "value": old["version"]}]
@@ -130,15 +199,30 @@ class Catalog:
 
     def read(self, table: str) -> Metadata | None:
         # Explicitly detect a soft-deleted name before a sink could restore it through upsert.
-        path = "/tables/name/" + quote(table, safe="") + "?fields=extension,tags&include=all"
-        return self.request("GET", path, missing=True)
+        path = "/tables/name/" + quote(table, safe="") + "?fields=extension,tags,owners&include=all"
+        row = self.request("GET", path, missing=True)
+        if row is not None and (
+            not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("fullyQualifiedName") != table
+            or (
+                not row.get("deleted")
+                and (
+                    not isinstance(row.get("columns"), list)
+                    or (not row["columns"] and DEFINITION in (row.get("extension") or {}))
+                    or row.get("version") is None
+                )
+            )
+        ):
+            raise CatalogError("INVALID_ENTITY", "lookup")
+        return row
 
     def parents(self, service: str, db: str, properties: Metadata | None) -> Records:
         key = fqn(service, db)
         row = self.get("databases", key, "extension")
         prop = compact(properties) if properties is not None else None
         if not row:
-            doc = {"name": db, "service": fqn(service)}
+            doc: Metadata = {"name": db, "service": fqn(service)}
             if prop is not None:
                 doc["extension"] = {"milvusDatabase": prop}
             yield Create("databases", doc)
@@ -164,11 +248,13 @@ class Catalog:
         old: Metadata | None,
         *,
         tags: list[Metadata] | None = None,
-    ) -> Records:
+    ) -> VerifiedRecords:
         table = fqn(service, definition["database"], "default", definition["collection"])
         ext = {DEFINITION: compact(definition), VECTORS: summary(definition)}
         cols = [column(f) for f in definition["fields"]]
-        if not old:
+        expected = cols
+        preserved: Metadata = {}
+        if old is None:
             doc = {
                 "databaseSchema": fqn(service, definition["database"], "default"),
                 "name": definition["collection"],
@@ -186,6 +272,10 @@ class Catalog:
                 old, definition["instance"], definition["database"], definition["collection"]
             )
             merged = merge_columns(old["columns"], cols, before["fields"], definition["fields"])
+            expected = merged
+            preserved = {**old, "extension": {**(old.get("extension") or {}), **ext}}
+            if tags is not None:
+                preserved["tags"] = tags
             if not columns_equal(old["columns"], merged, descriptions=True):
                 changes.append({"op": "replace", "path": "/columns", "value": merged})
             if tags is not None and tag_names(tags) != tag_names(old.get("tags", [])):
@@ -197,7 +287,11 @@ class Catalog:
         if (
             not actual
             or actual.get("deleted")
-            or not columns_equal(actual["columns"], cols)
+            or not columns_equal(actual["columns"], expected)
+            or not annotations_preserved(actual, preserved)
+            or not all(
+                annotations_preserved(a, e) for a, e in zip(actual["columns"], expected, strict=True)
+            )
             or any((actual.get("extension") or {}).get(k) != v for k, v in ext.items())
             or (old and old["id"] != actual["id"])
             or (tags is not None and tag_names(actual.get("tags", [])) != tag_names(tags))
@@ -206,18 +300,33 @@ class Catalog:
         return actual
 
     def _pages(self, base: str) -> Iterator[Metadata]:
-        seen = set()
+        seen: set[str] = set()
+        received = expected = 0
         path = base
         while True:
             page = self.request("GET", path)
             if not isinstance(page, dict) or not isinstance(page.get("data"), list):
                 raise CatalogError("INVALID_PAGE")
+            paging = page.get("paging", {})
+            if not isinstance(paging, dict):
+                raise CatalogError("INVALID_PAGE")
+            after = paging.get("after")
+            if after is not None and not isinstance(after, str):
+                raise CatalogError("INVALID_PAGE")
+            if after and after in seen:
+                raise CatalogError("PAGING_CYCLE")
+            total = paging.get("total")
+            if total is not None:
+                if type(total) is not int or total < 0:
+                    raise CatalogError("INVALID_PAGE")
+                expected = max(expected, total)
+            received += len(page["data"])
+            if not after and received < expected:
+                raise CatalogError("INCOMPLETE_PAGE")
+            # A limited search can stop mid-page. Validate the continuation before any yield.
             yield from page["data"]
-            after = page.get("paging", {}).get("after")
             if not after:
                 return
-            if not isinstance(after, str) or after in seen:
-                raise CatalogError("PAGING_CYCLE")
             seen.add(after)
             path = base + "&after=" + quote(after, safe="")
 
@@ -239,7 +348,7 @@ class Catalog:
                     yield tbl
 
 
-def extension_ops(old, desired):
+def extension_ops(old: Metadata, desired: Metadata) -> list[Metadata]:
     prev = old.get("extension") or {}
     if not prev:
         return [{"op": "add", "path": "/extension", "value": desired}]
@@ -250,10 +359,12 @@ def extension_ops(old, desired):
     ]
 
 
-def previous(old, instance, db, name):
-    if not old:
+def previous(
+    old: Metadata | None, instance: str, db: str, name: str, *, allow_deleted: bool = False
+) -> Metadata:
+    if old is None:
         return {}
-    if old.get("deleted"):
+    if old.get("deleted") and not allow_deleted:
         raise CatalogError("SOFT_DELETED", "ownership")
     try:
         prev = json.loads(old["extension"][DEFINITION])
@@ -270,10 +381,13 @@ def previous(old, instance, db, name):
             or not isinstance(prev.get("id"), str)
         ):
             raise ValueError
+        # Deletion recovery reads the identity and extension only, never replaces columns.
+        if not allow_deleted and not complete_paths(old.get("columns"), prev["fields"]):
+            raise IncompleteMetadata("INCOMPLETE_CATALOG_COLUMNS", "catalog")
         return prev
     except (ValueError, TypeError, KeyError):
         raise CatalogError("UNMANAGED_TABLE", "ownership") from None
 
 
-def tag_names(tags):
+def tag_names(tags: list[Metadata] | None) -> list[str]:
     return sorted(t["tagFQN"] for t in (tags or []))

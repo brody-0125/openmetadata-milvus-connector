@@ -11,10 +11,9 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
-from typing import TypeVar
 
 from .catalog import Catalog, fqn, previous
-from .contracts import Bundle, Create, Metadata, Records
+from .contracts import Bundle, Create, Metadata, Records, VerifiedRecords
 from .discovery import extract
 from .errors import IncompleteMetadata
 from .governance import enrich, lineage, tag_labels
@@ -22,10 +21,8 @@ from .reader import Reader
 from .report import RunReport
 from .state import Journal
 
-T = TypeVar("T")
 
-
-def consume(creates: Records, sink: Callable[[Create], None]) -> Metadata | None:
+def consume(creates: Records | VerifiedRecords, sink: Callable[[Create], None]) -> Metadata | None:
     """Resume after every sink call, including the final readback after the last yield."""
     try:
         while True:
@@ -48,7 +45,7 @@ class Pending:
 class AliasClaims:
     """Do not bind a new alias until the rest of the database has been observed."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.owners: dict[str, str] = {}
         self.deferred: dict[str, tuple[str, tuple[str, ...]]] = {}
 
@@ -81,7 +78,7 @@ class Publisher:
         entries: dict[str, list[Metadata]],
         *,
         workflow: bool,
-    ):
+    ) -> None:
         self.db = db
         self.journal = journal
         self.o = journal.o
@@ -113,7 +110,7 @@ class Publisher:
         enrich(bundle, before, key, self.o, self.entries)
         return Pending(bundle, old, before)
 
-    def _publish(self, item: Pending) -> Records:
+    def _publish(self, item: Pending) -> VerifiedRecords:
         b = item.bundle
         records = self.catalog.write(
             self.o.service, b.data, item.old, tags=tag_labels(item.old, b, self.o)
@@ -135,10 +132,12 @@ class Publisher:
         elif self.o.includeAliases and self.claims.defer(name, item, confirm):
             return False
         for code in b.warnings:
-            self.report.warn(code)
+            self.report.warn(code, self.db, name)
         if b.partial:
             return False
         self.journal.verify_identity(self.db, name, b.data["id"], item.old)
+        if self.o.includeAliases:
+            self.journal.reserve_aliases(self.db, name, b.data["id"], b.data.get("aliases", []))
         return True
 
     def _checkpoint(self, item: Pending, saved: Metadata | None) -> None:
@@ -174,11 +173,17 @@ class Publisher:
                 self._failed(name, exc)
 
     def records(self, selected: list[str]) -> Records:
-        with self.connections, ExitStack() as workers:
+        with self.connections, ExitStack() as sessions, ExitStack() as workers:
             pool = (
                 None
                 if self.workflow
-                else workers.enter_context(ThreadPoolExecutor(max_workers=self.workers))
+                else workers.enter_context(
+                    ThreadPoolExecutor(
+                        max_workers=self.workers,
+                        initializer=self.catalog.bind_worker,
+                        initargs=(sessions,),
+                    )
+                )
             )
             for start in range(0, len(selected), self.workers):
                 yield from self._batch(selected[start : start + self.workers], pool, confirm=False)

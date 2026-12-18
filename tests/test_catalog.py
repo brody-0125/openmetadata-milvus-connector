@@ -15,7 +15,7 @@ def test_explicit_registration_can_be_repeated(api):
     api.objects["metadata/types", "table"]["customProperties"] = []
     api.objects["metadata/types", "database"]["customProperties"] = []
     catalog = Catalog(api)
-    with pytest.raises(Problem, match="INCOMPATIBLE_PROPERTY"):
+    with pytest.raises(Problem, match="SERVICE_NOT_READY"):
         catalog.init("samples", register=False)
     assert not api.writes
     first = catalog.init("samples")

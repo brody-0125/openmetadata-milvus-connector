@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .catalog import Catalog, fqn
 from .config import Options
-from .contracts import ClientFactory, Metadata, Records
+from .contracts import ClientFactory, Metadata, Records, VerifiedRecords
 from .discovery import extract, names
 from .errors import ConfigurationError, IncompleteMetadata, Problem, SourceError, StateError
 from .governance import registry
@@ -30,11 +30,13 @@ class Engine:
         factory: ClientFactory = client_factory,
         approved: Iterable[str] = (),
         workflow: bool = False,
-    ):
+        on_candidate: Callable[[str, str], None] | None = None,
+    ) -> None:
         self.o = options
         self._catalog = catalog
         self.factory = factory
         self.approved = frozenset(approved)
+        self.on_candidate = on_candidate
         self.workflow = workflow
         self.meter = Meter()
         self.outcome = RunReport(options)
@@ -76,7 +78,10 @@ class Engine:
 
     def check(self) -> Metadata:
         checks = []
-        for db in self.databases():
+        databases = self.databases()
+        if self.o.includeAllDatabases and not self.o.filtered and not databases:
+            raise IncompleteMetadata("EMPTY_DATABASE_INVENTORY", "discovery")
+        for db in databases:
             if not self.selected(db):
                 continue
             with self.reader(db) as client:
@@ -84,7 +89,8 @@ class Engine:
                 if matched:
                     detail = extract(client, matched[0], {})
                     if detail.partial:
-                        raise IncompleteMetadata("INCOMPLETE_DETAIL", "test_connection")
+                        failed = next((w for w in detail.warnings if "/" in w), "INCOMPLETE_DETAIL")
+                        raise IncompleteMetadata(failed, "test_connection")
                 checks.append(
                     {
                         "database": db,
@@ -111,10 +117,13 @@ class Engine:
             self.report["excluded"] += len(all_names) - len(selected)
             self.scopes[db] = set(all_names)
             try:
-                properties = props(client.call("describe_database", db_name=db))
+                description = client.call("describe_database", db_name=db)
+                if not isinstance(description, dict) or description.get("name") != db:
+                    raise IncompleteMetadata("INVALID_IDENTITY", "describe_database")
+                properties = props(description)
             except Problem as exc:
                 self._properties_failed = True
-                self.outcome.warn("DATABASE_PROPERTIES_" + exc.code)
+                self.outcome.warn("DATABASE_PROPERTIES_" + exc.code, db, stage="describe_database")
                 properties = None
         parents = self.catalog.parents(self.o.service, db, properties)
         if self.workflow:
@@ -138,6 +147,8 @@ class Engine:
     def _unstable(self) -> bool:
         return bool(
             self.meter.retries
+            or self.meter.sdk_retries
+            or self.meter.unobserved
             or self.meter.consistency_retries
             or self.meter.close_failures
             or self.catalog.retries
@@ -147,13 +158,21 @@ class Engine:
     def _run(self) -> Records:
         o = self.o
         self.entries = registry(o.registryPath)
-        self.catalog.init(o.service, register=False)
+        service_id = self.catalog.init(o.service, register=False)
+        reconciler = Reconciler(
+            self.journal, self.catalog, self.reader, self._unstable, service_id, self.on_candidate
+        )
+        recovered = reconciler.recover()
         databases = self.databases()
-        if o.includeAllDatabases and o.markDeletedTables:
-            missing = self.journal.missing_databases(set(databases))
-            if missing or not databases:
-                self.report["unknownDatabases"].extend(sorted(missing))
-                self.outcome.fail(IncompleteMetadata("DATABASE_NOT_VISIBLE", "discovery"))
+        full_inventory = o.includeAllDatabases and not o.filtered
+        context = self.journal.visibility_context(service_id)
+        if full_inventory:
+            missing = sorted(self.journal.missing_databases(context, set(databases)))
+            self.report["unknownDatabases"].extend(missing)
+            for absent in missing:
+                self.outcome.fail(IncompleteMetadata("DATABASE_NOT_VISIBLE", "discovery"), absent)
+            if not databases and not missing:
+                self.outcome.fail(IncompleteMetadata("EMPTY_DATABASE_INVENTORY", "discovery"))
         for db in databases:
             try:
                 yield from self.database(db)
@@ -163,18 +182,17 @@ class Engine:
                 self.outcome.fail(ex, db, stage="database")
                 self.outcome.account_remaining()
         if self.outcome.complete and not self.meter.open and not self.meter.close_failures:
-            if o.includeAliases and not any(
-                (o.databaseFilterPattern, o.tableFilterPattern, o.schemaFilterPattern)
-            ):
+            if full_inventory and not self._unstable():
+                self.journal.confirm_databases(context, databases)
+            if o.includeAliases and not o.filtered:
                 for db, seen in self.journal.aliases.items():
                     self.journal.aliases_confirmed(db, seen)
-            Reconciler(self.journal, self.catalog, self.reader, self._unstable).apply(
-                self.scopes, self.approved
-            )
+            if not recovered:
+                reconciler.apply(self.scopes, self.approved)
         if self.meter.open or self.meter.close_failures:
             self.outcome.fail(SourceError("CLOSE_FAILED"))
 
-    def stream(self) -> Records:
+    def stream(self) -> VerifiedRecords:
         if self._used:
             raise StateError("ENGINE_ALREADY_USED")
         self._used = True

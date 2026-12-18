@@ -20,7 +20,7 @@ def utc() -> str:
 
 
 class RunReport:
-    def __init__(self, o: Options):
+    def __init__(self, o: Options) -> None:
         self.service = o.service
         self.start = time.monotonic()
         self.complete = True
@@ -48,6 +48,8 @@ class RunReport:
             "warnings": 0,
             "warningCodes": {},
             "issues": [],
+            "issueCount": 0,
+            "warningDetails": [],
             "events": {},
             "unknownDatabases": [],
             "deletion": {"deleted": 0, "reason": "INCOMPLETE"},
@@ -70,19 +72,25 @@ class RunReport:
         self.complete = False
         if name:
             self.data["partial" if incomplete else "failed"] += 1
+        self.data["issueCount"] += 1
         if len(self.data["issues"]) < 100:
             issue = {"db": db, "name": name, "stage": stage, "code": code}
-            if name and db:
-                issue["fqn"] = fqn(self.service, db, "default", name)
+            if db:
+                issue["fqn"] = fqn(self.service, db, "default", name) if name else fqn(self.service, db)
             self.data["issues"].append(issue)
 
     def partial(self, db: str, name: str, codes: list[str]) -> None:
         self._issue(db, name, "attributes", codes[:8], True)
 
-    def warn(self, code: str) -> None:
+    def warn(self, code: str, db: str, name: str | None = None, *, stage: str = "attributes") -> None:
         self.data["warnings"] += 1
+        if len(self.data["warningDetails"]) < 100:
+            key = fqn(self.service, db, "default", name) if name else fqn(self.service, db)
+            self.data["warningDetails"].append({"fqn": key, "stage": stage, "code": code})
+        # An index name may be unique for every warning. Retain it only in bounded details.
+        aggregate = "index/" + code.rsplit("/", 1)[-1] if code.startswith("index:") else code
         codes = self.data["warningCodes"]
-        codes[code] = codes.get(code, 0) + 1
+        codes[aggregate] = codes.get(aggregate, 0) + 1
 
     def account_remaining(self) -> None:
         accounted = sum(self.data[k] for k in ("excluded", "succeeded", "partial", "failed"))
@@ -98,7 +106,9 @@ class RunReport:
             endedAt=utc(),
             seconds=round(time.monotonic() - self.start, 4),
             sourceCalls=dict(meter.calls),
-            sourceRetries=meter.retries,
+            sourceRetries=meter.retries + meter.sdk_retries,
+            sdkRetries=meter.sdk_retries,
+            unobservedReads=meter.unobserved,
             consistencyRetries=meter.consistency_retries,
             catalogCalls=calls,
             catalogRetries=retries,

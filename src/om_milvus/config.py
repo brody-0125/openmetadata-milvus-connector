@@ -57,6 +57,26 @@ def as_bool(value: Any) -> bool:
     raise ConfigurationError("INVALID_BOOLEAN")
 
 
+def parse_filter(value: Any) -> dict[str, list[str]] | None:
+    try:
+        if isinstance(value, str):
+            value = json.loads(value)
+        if value is None:
+            return None
+        if not isinstance(value, dict) or set(value) - {"includes", "excludes"}:
+            raise ValueError
+        for patterns in value.values():
+            if not isinstance(patterns, list):
+                raise ValueError
+            for pattern in patterns:
+                if not isinstance(pattern, str) or len(pattern) > 512:
+                    raise ValueError
+                re.compile(pattern)
+        return value
+    except (ValueError, re.error, TypeError, RecursionError):
+        raise ConfigurationError("INVALID_FILTER") from None
+
+
 @dataclass(frozen=True)
 class Options:
     uri: str
@@ -117,21 +137,7 @@ class Options:
                     raise ConfigurationError("INVALID_NUMBER")
                 value = int(value)
             elif name.endswith("FilterPattern"):
-                try:
-                    if isinstance(value, str):
-                        value = json.loads(value)
-                    if value is not None:
-                        if not isinstance(value, dict) or set(value) - {"includes", "excludes"}:
-                            raise ValueError
-                        for pats in value.values():
-                            if not isinstance(pats, list):
-                                raise ValueError
-                            for pat in pats:
-                                if not isinstance(pat, str) or len(pat) > 512:
-                                    raise ValueError
-                                re.compile(pat)
-                except (ValueError, re.error, TypeError, RecursionError):
-                    raise ConfigurationError("INVALID_FILTER") from None
+                value = parse_filter(value)
             elif not isinstance(value, str):
                 raise ConfigurationError("INVALID_STRING")
             opts[name] = value
@@ -153,7 +159,7 @@ class Options:
             o.uri
         ).scheme != "https":
             raise ConfigurationError("TLS_SETTINGS_REQUIRE_HTTPS")
-        if bool(o.clientPemPath) != bool(o.clientKeyPath):
+        if bool(o.clientPemPath) != bool(o.clientKeyPath) or (o.clientPemPath and not o.caPemPath):
             raise ConfigurationError("INCOMPLETE_MTLS")
         if o.authType not in ("token", "password", "none"):
             raise ConfigurationError("INVALID_AUTH_TYPE")
@@ -186,6 +192,7 @@ class Options:
             "secure": uri.startswith("https://"),
             "timeout": self.timeout,
             "dedicated": True,
+            "grpc_options": {"grpc.enable_retries": 0},
         }
         if self.authType == "token":
             params["token"] = os.getenv("MILVUS_TOKEN")
@@ -197,7 +204,8 @@ class Options:
                 raise ConfigurationError("MISSING_USER_PASSWORD")
         for key, value in {
             "server_name": self.serverName,
-            "ca_pem_path": self.caPemPath,
+            # PyMilvus uses a different trust-root argument for one-way TLS.
+            ("ca_pem_path" if self.clientPemPath else "server_pem_path"): self.caPemPath,
             "client_pem_path": self.clientPemPath,
             "client_key_path": self.clientKeyPath,
         }.items():
@@ -205,11 +213,22 @@ class Options:
                 params[key] = value
         return params
 
+    @property
+    def filtered(self) -> bool:
+        return any(
+            any((pattern or {}).values())
+            for pattern in (
+                self.databaseFilterPattern,
+                self.schemaFilterPattern,
+                self.tableFilterPattern,
+            )
+        )
+
     def allowed(self, key: str, name: str, fqn: str) -> bool:
         patterns = getattr(self, key + "FilterPattern") or {}
         target = fqn if self.useFqnForFiltering else name
 
-        def hit(side):
+        def hit(side: str) -> bool:
             return any(re.search(pat, target) for pat in patterns.get(side, []))
 
         return not hit("excludes") and (not patterns.get("includes") or hit("includes"))

@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Sequence
-from typing import Any
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
+from typing import Any, TypeAlias
 
 from .config import Options, identifier
+from .contracts import Metadata
 from .errors import InvalidMetadata, Problem
 from .projection import DENSE
 from .projection import SCALAR as SCALAR
@@ -100,13 +102,13 @@ def digest(value: Any) -> str:
     return hashlib.sha256(compact(value).encode()).hexdigest()
 
 
-def decimal_id(value):
+def decimal_id(value: object) -> str:
     if type(value) not in (int, str) or not _ID.fullmatch(str(value)):
         raise InvalidMetadata("MISSING_OR_INVALID_ID", "identity")
-    return str(int(value))
+    return str(int(str(value)))
 
 
-def enum_name(value, table=TYPES):
+def enum_name(value: object, table: dict[int, str] = TYPES) -> str:
     if type(value) is bool or value is None:
         raise InvalidMetadata("MISSING_ENUM", "normalize")
     v = str(getattr(value, "name", value)).split(".")[-1].upper()
@@ -127,13 +129,13 @@ def props(d: dict | None) -> dict:
     }
 
 
-def integer(x):
+def integer(x: Any) -> int:
     if not _ID.fullmatch(str(x)):
         raise InvalidMetadata("INVALID_NUMBER", "normalize")
     return int(x)
 
 
-def boolean(x):
+def boolean(x: object) -> bool | None:
     if str(x).lower() in ("true", "false"):
         return str(x).lower() == "true"
     return None
@@ -150,7 +152,7 @@ def plain_text(value: Any) -> bool:
     )
 
 
-def _value(default):
+def _value(default: Any) -> bool | int | float | str | None:
     if isinstance(default, dict):
         items = [
             v
@@ -184,7 +186,7 @@ def safe_atom(value: Any) -> bool:
     return plain_text(value) and bool(_ATOM.fullmatch(value))
 
 
-def analyzer(raw):
+def analyzer(raw: object) -> Metadata:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -193,7 +195,7 @@ def analyzer(raw):
     if not isinstance(raw, dict):
         return {}
 
-    def short(k):
+    def short(k: object) -> bool:
         return isinstance(k, str) and bool(_ATOM.fullmatch(k)) and not _SENSITIVE.search(k)
 
     out = {
@@ -228,7 +230,7 @@ def _field(f: dict, parent: list[str], repeated: bool, o: Options) -> dict:
     )
     element = f.get("element_type", params.get("element_type"))
     el = enum_name(element) if element is not None else None
-    item = {
+    item: Metadata = {
         "name": name,
         "id": decimal_id(f.get("field_id", f.get("id"))),
         "path": [*parent, name],
@@ -293,8 +295,8 @@ def _field(f: dict, parent: list[str], repeated: bool, o: Options) -> dict:
     return item
 
 
-def _fields(values, parent, rep, o):
-    by_id = {}
+def _fields(values: object, parent: list[str], rep: bool, o: Options) -> list[Metadata]:
+    by_id: dict[str, Metadata] = {}
     names = set()
     if not isinstance(values, list) or not values:
         raise InvalidMetadata("EMPTY_OR_INVALID_FIELDS", "schema")
@@ -310,7 +312,7 @@ def _fields(values, parent, rep, o):
     return list(by_id.values())
 
 
-def walk(fields):
+def walk(fields: list[Metadata]) -> Iterator[Metadata]:
     for f in fields:
         yield f
         yield from walk(f.get("children", []))
@@ -354,30 +356,39 @@ def definition(raw: dict, db: str, o: Options) -> dict:
     return d
 
 
-def _resolve(fields, name):
-    # A nested vector index can be reported as tiles[patch] on Milvus 2.6.
-    # Never interpret arbitrary JSON paths as declared field paths.
-    bracket = (
-        re.fullmatch(r"([A-Za-z_]\w*)\[([A-Za-z_]\w*)\]", name, re.ASCII)
-        if isinstance(name, str)
-        else None
-    )
-    if bracket:
-        name = ".".join(bracket.groups())
-    matches = [f for f in walk(fields) if ".".join(f["path"]) == name]
-    if len(matches) != 1:
+FieldPath: TypeAlias = tuple[str, ...]
+
+
+class FieldLookup:
+    """One schema snapshot. Duplicate paths never resolve to an arbitrary field."""
+
+    def __init__(self, fields: list[Metadata]) -> None:
+        self._by_path: dict[FieldPath, Metadata | None] = {}
+        for field in walk(fields):
+            key = tuple(field["path"])
+            self._by_path[key] = None if key in self._by_path else field
+
+    def resolve(self, name: object) -> Metadata:
+        if isinstance(name, str):
+            # Milvus 2.6 reports some nested indexes as tiles[patch].
+            # Never interpret arbitrary JSON paths as declared field paths.
+            match = re.fullmatch(r"([A-Za-z_]\w*)\[([A-Za-z_]\w*)\]", name, re.ASCII)
+            key = match.groups() if match else tuple(name.split("."))
+            field = self._by_path.get(key)
+            if field is not None:
+                return field
         raise InvalidMetadata("UNKNOWN_FIELD_REFERENCE", "normalize")
-    return matches[0]
 
 
-def functions(raw: list[dict], fields: list[dict]) -> list[dict]:
+def functions(raw: list[Metadata], fields: list[Metadata] | FieldLookup) -> list[Metadata]:
+    lookup = fields if isinstance(fields, FieldLookup) else FieldLookup(fields)
     result = []
     if not isinstance(raw, list):
         raise InvalidMetadata("INVALID_FUNCTIONS", "functions")
     for f in raw:
         if not isinstance(f, dict):
             raise InvalidMetadata("INVALID_FUNCTIONS", "functions")
-        item = {
+        item: Metadata = {
             "name": identifier(f["name"]),
             "type": enum_name(f["type"], FUNCTIONS),
             "resolved": True,
@@ -402,7 +413,7 @@ def functions(raw: list[dict], fields: list[dict]) -> list[dict]:
                 path = [identifier(p) for p in name.split(".")]
                 item[role + "s"].append(path)
                 try:
-                    field = _resolve(fields, name)
+                    field = lookup.resolve(name)
                     if idx >= len(ids) or field["id"] != ids[idx]:
                         item["resolved"] = False
                 except Problem:
@@ -415,12 +426,13 @@ def functions(raw: list[dict], fields: list[dict]) -> list[dict]:
     return sorted(result, key=lambda f: (f["name"], f.get("id", "")))
 
 
-def index(raw: dict, fields: list[dict]) -> dict:
+def index(raw: Metadata, fields: list[Metadata] | FieldLookup) -> Metadata:
+    lookup = fields if isinstance(fields, FieldLookup) else FieldLookup(fields)
     opts = raw.get("params") or {}
     if isinstance(opts, str):
         opts = json.loads(opts)
     opts = {**opts, **raw}
-    field = _resolve(fields, opts.get("field_name"))
+    field = lookup.resolve(opts.get("field_name"))
     kind = enum_name(opts["index_type"], {})
     item = {
         "name": identifier(opts["index_name"]),
@@ -443,7 +455,7 @@ def index(raw: dict, fields: list[dict]) -> dict:
     params = {}
     for k in _INDEX_KEYS:
         v = opts.get(k)
-        if type(v) not in (bool, int, float, str):
+        if v is None or type(v) not in (bool, int, float, str):
             continue
         if k in (
             "M",
@@ -465,23 +477,32 @@ def index(raw: dict, fields: list[dict]) -> dict:
     return item
 
 
-def vectors(d):
+def vectors(d: Metadata) -> Iterator[Metadata]:
+    indexes: dict[FieldPath, list[Metadata]] = defaultdict(list)
+    bindings: dict[FieldPath, list[Metadata]] = defaultdict(list)
+    for idx in d.get("indexes", []):
+        indexes[tuple(idx["path"])].append(idx)
+    for fn in d.get("functions", []):
+        if fn["resolved"]:
+            # One appearance per function even when both roles reference the same path.
+            paths = {tuple(p) for role in ("inputs", "outputs") for p in fn[role]}
+            for path in paths:
+                bindings[path].append(fn)
     for fld in walk(d["fields"]):
-        if fld["type"] not in VECTORS:
-            continue
-        path = fld["path"]
-        yield {
-            **fld,
-            "indexes": [i for i in d.get("indexes", []) if i["path"] == path],
-            "functions": [
-                f
-                for f in d.get("functions", [])
-                if f["resolved"] and (path in f["inputs"] or path in f["outputs"])
-            ],
-        }
+        if fld["type"] in VECTORS:
+            key = tuple(fld["path"])
+            yield {**fld, "indexes": indexes.get(key, []), "functions": bindings.get(key, [])}
 
 
-def matching(d, *, dimension=None, vector_type=None, metric=None, algorithm=None, function=None):
+def matching(
+    d: Metadata,
+    *,
+    dimension: int | None = None,
+    vector_type: str | None = None,
+    metric: str | None = None,
+    algorithm: str | None = None,
+    function: str | None = None,
+) -> Iterator[Metadata]:
     """A field must satisfy every filter. Metric and algorithm must even share an index."""
     for f in vectors(d):
         if dimension is not None and f.get("dimension") != dimension:

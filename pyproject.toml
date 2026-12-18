@@ -13,7 +13,7 @@ license = "Apache-2.0"
 authors = [{name = "brody-0125"}]
 dependencies = ["pymilvus>=2.6.19,<2.7", "requests>=2.32,<3", "PyYAML>=6,<7"]
 [project.optional-dependencies]
-test = ["pytest>=8,<10", "ruff>=0.9", "psutil>=6"]
+test = ["pytest>=8,<10", "ruff>=0.9", "psutil>=6", "cryptography>=42"]
 [project.scripts]
 om-milvus = "om_milvus.cli:main"
 [project.urls]
@@ -29,3 +29,14 @@ line-length = 104
 target-version = "py311"
 [tool.ruff.lint]
 select = ["E4","E7","E9","F","I","UP","B","SIM","RUF100"]
+
+[tool.mypy]
+files = ["src/om_milvus", "tests/typing_contracts.py"]
+follow_imports = "silent"
+ignore_missing_imports = true
+disallow_untyped_defs = true
+
+# PyMilvus 2.6 distributes annotations without a py.typed marker.
+[[tool.mypy.overrides]]
+module = ["pymilvus", "pymilvus.milvus_client", "pymilvus.milvus_client.milvus_client", "pymilvus.milvus_client.base"]
+follow_untyped_imports = true

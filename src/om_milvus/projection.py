@@ -38,7 +38,7 @@ def column(f: dict) -> dict:
     if k in DENSE:
         c.update(dataType="ARRAY", arrayDataType="TINYINT" if k == "INT8_VECTOR" else "FLOAT")
     if k == "ARRAY":
-        c.update(arrayDataType=SCALAR.get(f.get("elementType"), "UNKNOWN"))
+        c.update(arrayDataType=SCALAR.get(f.get("elementType", ""), "UNKNOWN"))
     if k == "ARRAY_OF_STRUCT":
         c.update(dataType="ARRAY", arrayDataType="STRUCT")
     if "children" in f:
@@ -48,6 +48,29 @@ def column(f: dict) -> dict:
     if k == "BINARY_VECTOR":
         c["dataLength"] = f["dimension"] // 8
     return c
+
+
+def complete_paths(columns: object, fields: object) -> bool:
+    """Require one stored column per prior field, including nested siblings."""
+    if not isinstance(columns, list) or not isinstance(fields, list) or len(columns) != len(fields):
+        return False
+    previous: dict[str, Metadata] = {}
+    for field in fields:
+        if not isinstance(field, dict) or not isinstance(field.get("name"), str):
+            return False
+        previous[field["name"]] = field
+    if len(previous) != len(fields):
+        return False
+    for current in columns:
+        if not isinstance(current, dict) or not isinstance(current.get("name"), str):
+            return False
+        original = previous.pop(current["name"], None)
+        if original is None:
+            return False
+        children = current.get("children")
+        if not complete_paths([] if children is None else children, original.get("children", [])):
+            return False
+    return not previous
 
 
 def columns_equal(
@@ -83,6 +106,40 @@ _PRESERVE = (
     "glossaryTerms",
     "owners",
 )
+
+
+def _references(items: list[Metadata]) -> set[tuple[str, str]]:
+    """Ignore server enrichment and list order while retaining stable identities."""
+    result: set[tuple[str, str]] = set()
+    for item in items:
+        for key in ("tagFQN", "id", "fullyQualifiedName", "name"):
+            if item.get(key):
+                result.add((key, str(item[key])))
+                break
+        else:
+            raise IncompleteMetadata("ANNOTATION_READBACK", "catalog")
+    return result
+
+
+def annotations_preserved(actual: Metadata, expected: Metadata) -> bool:
+    for key in ("description", "displayName"):
+        if expected.get(key) and expected[key] != actual.get(key):
+            return False
+    for key in ("tags", "owners", "glossaryTerms", "customMetrics"):
+        if expected.get(key) and not _references(expected[key]).issubset(
+            _references(actual.get(key) or [])
+        ):
+            return False
+    if any(
+        (actual.get("extension") or {}).get(k) != v
+        for k, v in (expected.get("extension") or {}).items()
+    ):
+        return False
+    # Structural equality, including sibling order, is checked before this comparison.
+    return all(
+        annotations_preserved(a, e)
+        for a, e in zip(actual.get("children") or [], expected.get("children") or [], strict=True)
+    )
 
 
 def _curated(column: Metadata, original: Metadata) -> bool:

@@ -1,0 +1,149 @@
+from copy import deepcopy
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from om_milvus.catalog import Catalog
+from om_milvus.engine import Engine
+from om_milvus.state import exclusive
+from om_milvus.transport import decode_response
+
+from .fakes import Connection, dense, field
+
+
+@pytest.mark.parametrize(
+    "lost", ["description", "tags", "owners", "displayName", "extension", "table_tags", None]
+)
+def test_preserved_annotations_checked_before_checkpoint(options, api, directory, raw, lost):
+    raw["fields"].append(
+        field("tiles", 301, 22, element_type=201, struct_fields=[dense("patch", 302, 64)])
+    )
+    first = Engine(options, Catalog(api), factory=directory.factory).run()
+    assert first["status"] == "SUCCESS"
+    api.table()["tags"] = [{"tagFQN": "Manual.Table"}]
+    current = api.table()["columns"][-1]["children"][0]
+    current.update(
+        description="Curated",
+        displayName="Reviewed",
+        owners=[{"id": "user"}],
+        extension={"reviewed": True},
+        tags=[{"tagFQN": "Manual.A"}, {"tagFQN": "Manual.B"}],
+    )
+    raw["fields"].append(field("added", 303, 5))
+
+    def after(method, path, result):
+        if method == "PATCH" and path.startswith("/tables/"):
+            saved = api.table()["columns"][-2]["children"][0]
+            assert saved["description"] == "Curated"
+            saved["tags"].reverse()
+            saved["tags"][0]["href"] = "server-generated"
+            saved["owners"][0]["name"] = "Enriched"
+            if lost == "table_tags":
+                api.table().pop("tags")
+            elif lost:
+                saved.pop(lost)
+
+    api.after = after
+    report = Engine(options, Catalog(api), factory=directory.factory).run()
+    with exclusive(options.statePath) as conn:
+        checkpoint = conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()[0]
+    if lost is None:
+        assert report["status"] == "SUCCESS" and checkpoint == report["runId"]
+    else:
+        assert report["status"] == "PARTIAL" and report["issues"][0]["code"] == "TABLE_READBACK"
+        assert checkpoint == first["runId"] and not report["deletion"]["deleted"]
+
+
+@pytest.mark.parametrize("kind", ["tables", "databaseSchemas", "databases"])
+@pytest.mark.parametrize("fault", ["no_body", "no_id", "wrong_name"])
+def test_malformed_get_cannot_trigger_creation(options, api, directory, kind, fault):
+    assert Engine(options, Catalog(api), factory=directory.factory).run()["status"] == "SUCCESS"
+    api.calls.clear()
+
+    def damage(method, path, result):
+        if method == "GET" and path.startswith(f"/{kind}/name/"):
+            if fault == "no_body":
+                result.clear()
+                result.update(decode_response(SimpleNamespace(status_code=204, content=b"")))
+            if fault == "no_id":
+                del result["id"]
+            if fault == "wrong_name":
+                result["fullyQualifiedName"] = "unrelated"
+
+    api.after = damage
+    report = Engine(options, Catalog(api), factory=directory.factory).run()
+    assert report["status"] != "SUCCESS"
+    assert report["issues"][0]["code"] in {"BAD_RESPONSE", "INVALID_ENTITY"}
+    assert not api.writes
+
+
+@pytest.mark.parametrize("damage", ["drop", "nested", "duplicate", "nested_duplicate"])
+def test_incomplete_column_lookup_cannot_replace_curated_metadata(options, directory, api, raw, damage):
+    raw["fields"].append(
+        field(
+            "tiles",
+            301,
+            22,
+            element_type=201,
+            struct_fields=[dense("patch", 302, 64), field("seq", 303, 5)],
+        )
+    )
+
+    def run():
+        return Engine(options, Catalog(api), factory=directory.factory).run()
+
+    first = run()
+    assert first["status"] == "SUCCESS"
+    api.table()["columns"][0]["description"] = "manual"
+    api.table()["columns"][-1]["children"][0]["description"] = "manual nested"
+    api.calls.clear()
+
+    def damage_once(method, path, result):
+        if method == "GET" and path.startswith("/tables/name/"):
+            columns = result["columns"]
+            if damage.startswith("nested"):
+                columns = columns[-1]["children"]
+            if damage.endswith("duplicate"):
+                columns[0] = columns[1]
+            else:
+                columns.pop(0)
+            api.after = lambda *_: None
+
+    api.after = damage_once
+    report = run()
+    assert not api.writes and report["status"] != "SUCCESS"
+    assert report["issues"][0]["code"] == "INCOMPLETE_CATALOG_COLUMNS"
+    with exclusive(options.statePath) as conn:
+        assert conn.execute("SELECT run FROM asset").fetchone()[0] == first["runId"]
+    assert api.table()["columns"][0]["description"] == "manual"
+    assert api.table()["columns"][-1]["children"][0]["description"] == "manual nested"
+    assert run()["status"] == "SUCCESS"
+
+
+@pytest.mark.parametrize("malformed", [None, {}, [], {"name": "other", "database.replica.number": 99}])
+def test_invalid_database_identity_never_wipes_properties(
+    options, directory, api, monkeypatch, malformed
+):
+    o = replace(options, visibilityKey="visibility", markDeletedTables=True)
+    directory.properties["default"] = {"database.replica.number": 2}
+
+    def sync():
+        return Engine(o, Catalog(api), factory=directory.factory).run()
+
+    assert sync()["status"] == "SUCCESS"
+    prior = deepcopy(api.objects["databases", "samples.default"])
+    monkeypatch.setattr(Connection, "describe_database", lambda *a, **kw: malformed)
+    report = sync()
+    assert report["warningCodes"] == {"DATABASE_PROPERTIES_INVALID_IDENTITY": 1}
+    assert report["deletion"]["reason"] == "UNSTABLE_READS"
+    assert api.objects["databases", "samples.default"] == prior
+
+
+def test_retry_after_does_not_trigger_immediate_catalog_retry():
+    from om_milvus.errors import CatalogError
+
+    resp = SimpleNamespace(status_code=429, headers={"Retry-After": "120"})
+    with pytest.raises(CatalogError, match="HTTP_429") as err:
+        decode_response(resp)
+    assert not err.value.retryable
