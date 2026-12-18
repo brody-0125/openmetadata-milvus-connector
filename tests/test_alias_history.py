@@ -1,3 +1,4 @@
+import json
 from copy import deepcopy
 from dataclasses import replace
 
@@ -70,3 +71,57 @@ def test_retarget_waits_for_former_owner_readback(options, directory, api, gap):
     assert not api.definition()["aliases"]
     assert api.definition("green")["aliases"] == ["live"]
     assert not run()["events"]
+
+
+@pytest.mark.parametrize("failure", ["POST", "PATCH", "lineage", "interrupted"])
+def test_unacknowledged_alias_publication_fences_filtered_transfer(
+    options, directory, api, tmp_path, failure
+):
+    def sync(o=options):
+        return Engine(o, Catalog(api), factory=directory.factory).run()
+
+    directory.databases["default"]["green"] = collection("green", 22)
+    if failure == "PATCH":
+        assert sync()["status"] == "SUCCESS"
+    directory.aliases["default", "live"] = "fabric"
+    configured = options
+    if failure == "lineage":
+        path = tmp_path / "registry.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "samples.default.default.fabric": [
+                        {"path": ["tone"], "upstream": "unknown.db.src.thing"}
+                    ]
+                }
+            )
+        )
+        configured = replace(options, enableLineage=True, registryPath=str(path))
+
+    def lose(method, path, result):
+        if (
+            path.startswith("/tables")
+            and result.get("name") == "fabric"
+            and method in ("POST", "PATCH")
+        ):
+            if failure == "interrupted":
+                raise KeyboardInterrupt
+            if failure == method:
+                raise CatalogError("UNAVAILABLE")
+
+    api.after = lose
+    if failure == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            sync(configured)
+    else:
+        assert sync(configured)["status"] != "SUCCESS"
+    assert api.definition()["aliases"] == ["live"]
+    api.after = lambda *_: None
+    directory.aliases["default", "live"] = "green"
+    filtered = replace(options, tableFilterPattern={"includes": ["^green$"]})
+    blocked = sync(filtered)
+    assert blocked["status"] != "SUCCESS"
+    assert api.definition()["aliases"] == ["live"] and not api.definition("green")["aliases"]
+    assert sync()["status"] == "SUCCESS"
+    assert not api.definition()["aliases"] and api.definition("green")["aliases"] == ["live"]
+    assert not sync()["events"]

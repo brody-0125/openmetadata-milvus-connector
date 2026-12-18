@@ -11,7 +11,7 @@ from typing import Any
 
 from .config import Options
 from .contracts import Bundle, Metadata
-from .errors import StateError
+from .errors import IncompleteMetadata, StateError
 from .model import compact, digest, walk
 
 
@@ -190,6 +190,19 @@ class Journal:
             (self.s, db, alias),
         ).fetchone()
         return prior is None or (prior["cid"] == cid and prior["owner"] == name)
+
+    def reserve_aliases(self, db: str, name: str, cid: str, aliases: list[str]) -> None:
+        """Fence a claim before a sink or HTTP write can make it externally visible."""
+        if not aliases:
+            return
+        if not all(self.alias_available(db, name, cid, a) for a in aliases):
+            raise IncompleteMetadata("ALIAS_OWNER_UNVERIFIED", "aliases")
+        inserted = self.c.executemany(
+            "INSERT OR IGNORE INTO published_alias VALUES (?,?,?,?,?)",
+            [(self.s, db, alias, cid, name) for alias in aliases],
+        )
+        if inserted.rowcount:
+            self.c.commit()
 
     def success(self, b: Bundle, table: Metadata, prev: Metadata) -> None:
         d = b.data

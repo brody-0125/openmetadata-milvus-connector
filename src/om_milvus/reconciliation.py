@@ -80,6 +80,22 @@ class Reconciler:
         self.journal.reset_absences()
         self.journal.report["deletion"]["reason"] = reason
 
+    def recover(self) -> bool:
+        """Retire a verified tombstone before considering any new alias owner."""
+        if not self.journal.o.markDeletedTables:
+            return False
+        pending = self.journal.pending_delete(self.service_id)
+        if not pending:
+            return False
+        if self._deleted(pending):
+            self.journal.soft_deleted(pending)
+            self.journal.report["deletion"]["recovered"] = 1
+            self._hold("RECOVERED")
+        else:
+            self.journal.clear_intent(pending)
+            self._hold("DELETE_NOT_APPLIED")
+        return True
+
     def apply(self, scopes: dict[str, set[str]], approved: frozenset[str]) -> None:
         journal = self.journal
         o = journal.o
@@ -87,15 +103,6 @@ class Reconciler:
         if not o.markDeletedTables:
             out["reason"] = "DISABLED"
             return
-        pending = journal.pending_delete(self.service_id)
-        if pending:
-            # Never replay an uncertain DELETE. Verify its outcome and start a fresh absence streak.
-            if self._deleted(pending):
-                journal.soft_deleted(pending)
-                out["recovered"] = 1
-                return self._hold("RECOVERED")
-            journal.clear_intent(pending)
-            return self._hold("DELETE_NOT_APPLIED")
         if (
             not journal.same
             or not o.visibilityKey

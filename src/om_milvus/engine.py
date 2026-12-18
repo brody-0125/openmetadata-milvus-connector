@@ -152,6 +152,10 @@ class Engine:
         o = self.o
         self.entries = registry(o.registryPath)
         service_id = self.catalog.init(o.service, register=False)
+        reconciler = Reconciler(
+            self.journal, self.catalog, self.reader, self._unstable, service_id, self.on_candidate
+        )
+        recovered = reconciler.recover()
         databases = self.databases()
         full_inventory = o.includeAllDatabases and not any(
             (o.databaseFilterPattern, o.tableFilterPattern, o.schemaFilterPattern)
@@ -180,9 +184,8 @@ class Engine:
             ):
                 for db, seen in self.journal.aliases.items():
                     self.journal.aliases_confirmed(db, seen)
-            Reconciler(
-                self.journal, self.catalog, self.reader, self._unstable, service_id, self.on_candidate
-            ).apply(self.scopes, self.approved)
+            if not recovered:
+                reconciler.apply(self.scopes, self.approved)
         if self.meter.open or self.meter.close_failures:
             self.outcome.fail(SourceError("CLOSE_FAILED"))
 

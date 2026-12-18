@@ -129,19 +129,15 @@ class Publisher:
         if b.partial:
             self.failed = True
             self.report.partial(self.db, name, b.warnings)
-        elif self.o.includeAliases:
-            if self.claims.defer(name, item, confirm):
-                return False
-            if any(
-                not self.journal.alias_available(self.db, name, b.data["id"], alias)
-                for alias in b.data.get("aliases", [])
-            ):
-                raise IncompleteMetadata("ALIAS_OWNER_UNVERIFIED", "aliases")
+        elif self.o.includeAliases and self.claims.defer(name, item, confirm):
+            return False
         for code in b.warnings:
             self.report.warn(code, self.db, name)
         if b.partial:
             return False
         self.journal.verify_identity(self.db, name, b.data["id"], item.old)
+        if self.o.includeAliases:
+            self.journal.reserve_aliases(self.db, name, b.data["id"], b.data.get("aliases", []))
         return True
 
     def _checkpoint(self, item: Pending, saved: Metadata | None) -> None:

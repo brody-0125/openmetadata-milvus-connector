@@ -108,3 +108,61 @@ def test_unapplied_delete_requires_fresh_absence_and_approval(api, removal):
     assert run()["deletion"]["reason"] == "APPROVAL_REQUIRED"
     assert not api.table()["deleted"]
     assert run(tid)["deletion"]["deleted"] == 1
+
+
+def test_delete_recovery_precedes_alias_transfer(options, directory, api):
+    o = replace(options, visibilityKey="principal", markDeletedTables=True, maxDeletesPerRun=1)
+    directory.databases["default"]["green"] = collection("green", 22)
+    directory.aliases["default", "live"] = "fabric"
+
+    def run(*ids):
+        return Engine(o, Catalog(api), factory=directory.factory, approved=ids).run()
+
+    assert run()["events"] == {"ALIAS_CREATED": 1}
+    tid = api.table()["id"]
+    del directory.databases["default"]["fabric"]
+    directory.aliases.clear()
+    assert run(tid)["deletion"]["deleted"] == 0
+
+    def lose(method, path, data):
+        if method == "DELETE":
+            raise CatalogError("UNAVAILABLE")
+
+    api.after = lose
+    assert run(tid)["status"] != "SUCCESS"
+    assert api.table()["deleted"]
+    api.after = lambda *_: None
+    directory.aliases["default", "live"] = "green"
+    report = run(tid)
+    assert report["status"] == "SUCCESS"
+    assert report["deletion"]["reason"] == "RECOVERED"
+    assert report["events"] == {"SOFT_DELETED": 1, "ALIAS_RETARGETED": 1}
+    assert api.definition("green")["aliases"] == ["live"]
+    assert not run()["events"]
+    assert sum(m == "DELETE" for m, _ in api.writes) == 1
+
+
+def test_recovery_not_blocked_by_unrelated_source_failure(removal, directory, api):
+    opts, tid, run = removal
+
+    def lose(method, path, data):
+        if method == "DELETE":
+            raise CatalogError("UNAVAILABLE")
+
+    api.after = lose
+    assert run(tid)["status"] != "SUCCESS"
+    api.after = lambda *_: None
+
+    def deny(action, db, params):
+        if action == "describe_collection":
+            raise PermissionError("permission denied")
+
+    directory.before = deny
+    report = run(tid)
+    assert report["status"] != "SUCCESS"
+    assert report["events"] == {"SOFT_DELETED": 1}
+    with exclusive(opts.statePath) as conn:
+        assert not conn.execute("SELECT 1 FROM pending_delete").fetchone()
+    directory.before = lambda *_: None
+    assert not run(tid)["events"]
+    assert sum(m == "DELETE" for m, _ in api.writes) == 1
