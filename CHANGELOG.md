@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject nonpositive vector dimensions in CLI search before contacting the catalog.
+
 - Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.
 
 ## [0.2.0] - 2026-12-18
