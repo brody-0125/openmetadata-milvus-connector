@@ -154,3 +154,33 @@ def test_generated_create_requests_validate(configure):
     )
     assert len(request.columns) == 6
     assert request.columns[2].dataTypeDisplay == "FLOAT_VECTOR(1536)"
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT", "PATCH"])
+def test_real_sdk_limit_and_cached_cooldown_never_replay_requests(method, monkeypatch):
+    from unittest.mock import Mock
+
+    from metadata.ingestion.ometa.client import REST, ClientConfig
+    from requests import Response
+
+    from om_milvus.catalog import Catalog
+    from om_milvus.source import SDKTransport
+
+    client = REST(ClientConfig(base_url="https://catalog.example.invalid/api"))
+    response = Response()
+    response.status_code = 429
+    response.url = "https://catalog.example.invalid/api/v1/tables"
+    response.headers["Retry-After"] = "60"
+    response._content = b"private detail"
+    request = Mock(return_value=response)
+    monkeypatch.setattr(client._session, "request", request)
+    try:
+        catalog = Catalog(SDKTransport(SimpleNamespace(client=client), 12), attempts=3)
+        for _ in range(2):
+            with pytest.raises(CatalogError, match="SDK_RATE_LIMIT") as exc:
+                catalog.request(method, "/tables")
+            assert not exc.value.retryable and "private" not in str(exc.value)
+        assert request.call_count == 1
+        assert catalog.retries == 0
+    finally:
+        client._session.close()

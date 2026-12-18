@@ -84,3 +84,29 @@ def test_unknown_adapter_never_establishes_a_clean_absence(options, directory, a
         assert result["unobservedReads"] > 0
         assert result["deletion"]["reason"] == "UNSTABLE_READS"
         assert not api.table()["deleted"]
+
+
+@pytest.mark.parametrize("status", [grpc.StatusCode.UNAUTHENTICATED, grpc.StatusCode.PERMISSION_DENIED])
+def test_wrapped_connect_denial_does_not_retry_or_log_credentials(options, api, status, caplog):
+    from pymilvus.exceptions import MilvusException
+
+    from om_milvus.errors import source_error
+
+    class Rejected(grpc.RpcError):
+        def code(self):
+            return status
+
+    calls = 0
+
+    def reject(**params):
+        nonlocal calls
+        calls += 1
+        raise MilvusException(code=2, message="server unavailable") from Rejected("private detail")
+
+    report = Engine(replace(options, maxRetries=3), Catalog(api), factory=reject).run()
+    assert report["status"] == "FAILED" and report["issues"][0]["code"] == "ACCESS_DENIED"
+    assert calls == 1 and report["sourceRetries"] == 0
+    assert "private detail" not in str(report) + caplog.text
+    cycle = ConnectionError("timeout")
+    cycle.__cause__ = cycle
+    assert source_error(cycle, "connect").retryable

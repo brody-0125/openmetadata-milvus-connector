@@ -53,6 +53,26 @@ def http_error(status: int) -> CatalogError:
     return CatalogError(f"HTTP_{status}", retryable=status in {408, 429, 502, 503, 504})
 
 
+def _access_denied(exc: BaseException) -> bool:
+    """A failed Connect may wrap a gRPC rejection in a generic unavailable error."""
+    from grpc import RpcError, StatusCode
+
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, PermissionError):
+            return True
+        if isinstance(current, RpcError):
+            code = getattr(current, "code", None)
+            if callable(code) and code() in (StatusCode.UNAUTHENTICATED, StatusCode.PERMISSION_DENIED):
+                return True
+        current = current.__cause__ or (
+            current.__context__ if not current.__suppress_context__ else None
+        )
+    return False
+
+
 def source_error(exc: Exception, action: str) -> Problem:
     """Classify locally. Untrusted exception text is never included in a report."""
     if isinstance(exc, Problem):
@@ -72,7 +92,7 @@ def source_error(exc: Exception, action: str) -> Problem:
         "auth check failure",
         "privilege not granted",
     )
-    if isinstance(exc, PermissionError) or any(key in message for key in denied):
+    if _access_denied(exc) or any(key in message for key in denied):
         return SourceError("ACCESS_DENIED", action)
     if isinstance(exc, (AttributeError, NotImplementedError)) or any(
         key in message for key in ("unimplemented", "not supported", "unsupported operation")

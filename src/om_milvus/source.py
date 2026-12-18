@@ -16,6 +16,7 @@ from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either, StackTraceError
 from metadata.ingestion.api.step import WorkflowFatalError
 from metadata.ingestion.api.steps import Source
+from metadata.ingestion.ometa.client import LimitsException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
 from metadata.utils.logger import ingestion_logger
@@ -59,6 +60,9 @@ class SDKTransport:
             return decode_response(response)
         except Problem:
             raise
+        except LimitsException:
+            # The shared SDK caches this path. Repeated attempts cannot bypass its cooldown.
+            raise CatalogError("SDK_RATE_LIMIT") from None
         except (AttributeError, TypeError):
             raise CatalogError("UNSUPPORTED_SDK_TRANSPORT") from None
         except Exception as exc:

@@ -138,3 +138,12 @@ def test_invalid_database_identity_never_wipes_properties(
     assert report["warningCodes"] == {"DATABASE_PROPERTIES_INVALID_IDENTITY": 1}
     assert report["deletion"]["reason"] == "UNSTABLE_READS"
     assert api.objects["databases", "samples.default"] == prior
+
+
+def test_retry_after_does_not_trigger_immediate_catalog_retry():
+    from om_milvus.errors import CatalogError
+
+    resp = SimpleNamespace(status_code=429, headers={"Retry-After": "120"})
+    with pytest.raises(CatalogError, match="HTTP_429") as err:
+        decode_response(resp)
+    assert not err.value.retryable

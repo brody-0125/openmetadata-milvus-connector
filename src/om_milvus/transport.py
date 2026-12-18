@@ -15,6 +15,9 @@ from .errors import CatalogError, ConfigurationError, http_error
 
 def decode_response(resp: requests.Response) -> Metadata:
     if not 200 <= resp.status_code < 300:
+        if resp.status_code == 429 and getattr(resp, "headers", {}).get("Retry-After"):
+            # Defer to a later run rather than replaying a request during the server's cooldown.
+            raise CatalogError("HTTP_429")
         raise http_error(resp.status_code)
     try:
         result = resp.json() if resp.content else {}
