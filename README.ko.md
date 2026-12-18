@@ -4,6 +4,20 @@
 
 Milvus 컬렉션의 필드·인덱스·함수·별칭을 OpenMetadata에 등록하는 독립 Python 커넥터입니다. CLI로 실행하거나 OpenMetadata의 `CustomDatabase` 소스로 사용할 수 있습니다. Milvus에서는 메타데이터만 읽습니다. 행과 벡터 값 조회, 유사도 검색, 컬렉션 로드 작업은 수행하지 않습니다.
 
+## 0.2.0으로 업그레이드
+
+~~~powershell
+python -m pip install --upgrade openmetadata-milvus-connector==0.2.0
+om-milvus --help
+~~~
+
+워크플로를 다시 시작하기 전에 [파이프라인](examples/workflow.yaml)에 `includeTables: true`와 `includeCustomProperties: true`를 설정하세요. 각 필터는 한 곳에서만 정의합니다. `includeTags: false`로 자동 태그 수집을 끌 수 있습니다. 워커에는 서비스의 소스 클래스와 공용 속성 정의를 읽을 권한이 필요합니다.
+
+- **카탈로그 보호** — 서비스 소유권을 확인하고 쓰기 전에 별칭을 예약합니다. 중첩 열의 수동 주석을 확인한 뒤 체크포인트를 갱신합니다. 같은 계보를 여러 번 선언해도 관계는 하나만 만듭니다.
+- **삭제와 복구** — CLI 논리 삭제는 기본적으로 꺼져 있습니다. 조회 재시도, DB 가시성 손실, 명시된 빈 필터가 있으면 삭제를 보류합니다. 삭제 응답을 받지 못하면 다음 실행에서 기존 처리 결과를 확인합니다. [UUID 승인과 복구 절차](docs/configuration.md#guarded-soft-deletion)를 참고하세요.
+- **연결과 진단** — 사설 CA와 상호 TLS 설정을 검증하고 자산별 오류와 경고를 워크플로에 표시합니다. DB별 작업이 끝나면 전용 HTTP 세션을 닫습니다.
+- **대규모 카탈로그** — 삭제 후보 미리보기와 검색 결과 수를 제한합니다. 전체 후보는 `sync --candidate-report review.jsonl`로 내보낼 수 있습니다. 필드별 인덱스와 함수 정보를 묶어 반복 탐색을 줄였습니다.
+
 ## 시작하기
 
 Python 3.11 또는 3.12 가상 환경을 활성화한 뒤 저장소 루트에서 실행합니다. 다음은 PowerShell 예제입니다.
@@ -48,7 +62,7 @@ python examples/run_workflow.py local/workflow.yaml
 
 필수 상세 조회가 불완전하면 해당 테이블의 마지막 확인값을 유지합니다. 이름이 같아도 컬렉션 ID가 다르면 갱신을 중단합니다. 수동 설명이나 태그가 있는 필드가 재생성된 경우에는 기존 정보를 새 필드로 옮기기 전에 운영자 확인이 필요합니다. 자동 삭제는 기본으로 꺼져 있습니다. CLI의 [삭제 조건](docs/configuration.md#guarded-soft-deletion)과 [상태 복구 절차](docs/architecture.md#recovery)를 확인하세요.
 
-OpenMetadata 2.0.5, 수집 SDK 2.0.5.1, PyMilvus 2.6.19, Milvus 단독 서버 2.6.17과 2.5.27에서 확인했습니다. [검증 기록](docs/validation.md)은 리팩터링 전의 장시간 시험과 이후 기능 확인을 구분합니다.
+OpenMetadata 2.1.2와 2.0.5에 각각 대응하는 수집 SDK를 설치하고 PyMilvus 2.6.19로 Milvus 단독 서버 2.6.17과 2.5.27에 연결해 네 조합을 확인했습니다. [검증 기록](docs/validation.md)은 리팩터링 전의 장시간 시험과 이후 기능 확인을 구분합니다.
 
 커넥터에는 [Apache 2.0](LICENSE)을 적용합니다. 직물 디자인을 주제로 독립 합성한 [LoomAtlas](https://github.com/brody-0125/loomatlas)는 별도 저장소에서 CC0 1.0으로 배포합니다.
 
