@@ -13,7 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject nonpositive vector dimensions in CLI search before contacting the catalog.
+
 - Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.
+- Reject malformed catalog page rows before returning search matches from that page.
+
+- Report invalid or unsupported managed definition formats when searching catalog vectors.
 
 ## [0.2.0] - 2026-12-18
 

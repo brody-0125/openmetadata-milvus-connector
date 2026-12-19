@@ -65,3 +65,31 @@ def test_bad_continuation_blocks_even_the_first_result_of_a_page(paging, code):
     assert next(stream)["fullyQualifiedName"] == "samples.db.default.a"
     with pytest.raises(CatalogError, match=code):
         next(stream)
+
+
+@pytest.mark.parametrize("bad_row", [None, 1, "not-an-entity", []])
+@pytest.mark.parametrize("resource", ["databases", "tables"])
+def test_nonobject_page_rows_are_rejected_before_any_result(resource, bad_row):
+    class Pages:
+        def request(self, method, path, data=None):
+            assert method == "GET"
+            if path.startswith("/databases"):
+                row = {"service": {"name": "samples"}, "fullyQualifiedName": "samples.db"}
+            else:
+                row = {
+                    "service": {"name": "samples"},
+                    "fullyQualifiedName": "samples.db.default.a",
+                }
+            return {"data": [row, bad_row] if path.startswith(f"/{resource}") else [row]}
+
+    stream = Catalog(Pages()).scan("samples")
+    with pytest.raises(CatalogError, match="INVALID_PAGE"):
+        next(stream)
+
+
+def test_empty_catalog_page_returns_no_results():
+    class Pages:
+        def request(self, method, path, data=None):
+            return {"data": [], "paging": {"total": 0}}
+
+    assert list(Catalog(Pages()).scan("samples")) == []
