@@ -307,6 +307,9 @@ class Catalog:
             page = self.request("GET", path)
             if not isinstance(page, dict) or not isinstance(page.get("data"), list):
                 raise CatalogError("INVALID_PAGE")
+            rows = page["data"]
+            if not all(isinstance(row, dict) for row in rows):
+                raise CatalogError("INVALID_PAGE")
             paging = page.get("paging", {})
             if not isinstance(paging, dict):
                 raise CatalogError("INVALID_PAGE")
@@ -320,11 +323,11 @@ class Catalog:
                 if type(total) is not int or total < 0:
                     raise CatalogError("INVALID_PAGE")
                 expected = max(expected, total)
-            received += len(page["data"])
+            received += len(rows)
             if not after and received < expected:
                 raise CatalogError("INCOMPLETE_PAGE")
-            # A limited search can stop mid-page. Validate the continuation before any yield.
-            yield from page["data"]
+            # A limited search can stop mid-page. Validate all rows and continuation before yielding.
+            yield from rows
             if not after:
                 return
             seen.add(after)
