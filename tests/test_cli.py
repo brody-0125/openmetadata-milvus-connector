@@ -56,6 +56,68 @@ def test_cli_search_hits_only_the_correct_field(options, directory, api, monkeyp
     assert matches[0]["table"] == "samples.default.default.fabric"
 
 
+def _fake_vector_catalog(monkeypatch, definitions):
+    class Transport:
+        def close(self):
+            pass
+
+    class SearchCatalog:
+        def scan(self, service):
+            for index, definition in enumerate(definitions):
+                yield {
+                    "fullyQualifiedName": f"{service}.default.default.table{index}",
+                    "extension": {"milvusDefinition": definition} if definition is not None else {},
+                }
+
+    monkeypatch.setattr(cli, "HTTP", lambda *args, **kwargs: Transport())
+    monkeypatch.setattr(cli, "Catalog", lambda *args, **kwargs: SearchCatalog())
+
+
+def _vector_definition(instance, version=1):
+    return json.dumps(
+        {
+            "format": version,
+            "instance": instance,
+            "fields": [{"path": ["embedding"], "type": "FLOAT_VECTOR", "dimension": 8}],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "{broken",
+        "[]",
+        "",
+        _vector_definition("placeholder", 99),
+        _vector_definition("placeholder", True),
+    ],
+)
+def test_search_rejects_invalid_definition_without_partial_output(
+    definition, options, config, monkeypatch, capsys
+):
+    invalid = definition.replace("placeholder", options.instance)
+    _fake_vector_catalog(monkeypatch, [_vector_definition(options.instance), invalid])
+
+    assert cli.main([*config, "search"]) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+
+def test_search_skips_absent_and_other_instance_definitions(options, config, monkeypatch, capsys):
+    _fake_vector_catalog(
+        monkeypatch, [None, _vector_definition("other"), _vector_definition(options.instance)]
+    )
+
+    assert cli.main([*config, "search"]) == 0
+    observed = capsys.readouterr()
+    assert not observed.err
+    result = json.loads(observed.out)
+    assert [match["table"] for match in result["matches"]] == ["samples.default.default.table2"]
+    assert result["matches"][0]["dimension"] == 8
+
+
 def test_cli_distinguishes_run_failure_from_config_failure(directory, api, monkeypatch, config, capsys):
     def deny(action, db, kwargs):
         raise PermissionError("permission denied CANARY")

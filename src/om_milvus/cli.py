@@ -15,7 +15,7 @@ from .catalog import DEFINITION, Catalog
 from .config import Options
 from .contracts import Metadata
 from .engine import Engine
-from .errors import ConfigurationError, Problem
+from .errors import CatalogError, ConfigurationError, Problem
 from .model import compact, matching
 from .transport import HTTP
 
@@ -143,9 +143,20 @@ def execute(args: argparse.Namespace) -> dict:
         result: list[Metadata] = []
         for t in cat.scan(o.service):
             definition = (t.get("extension") or {}).get(DEFINITION)
-            if not definition:
+            if definition is None:
                 continue
-            d = json.loads(definition)
+            try:
+                d = json.loads(definition)
+            except (ValueError, TypeError, RecursionError):
+                raise CatalogError("INVALID_SEARCH_DEFINITION", "search") from None
+            if (
+                not isinstance(d, dict)
+                or type(d.get("format")) is not int
+                or d["format"] != 1
+                or not isinstance(d.get("instance"), str)
+                or not d["instance"]
+            ):
+                raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
             if d.get("instance") != o.instance:
                 continue
             for v in matching(
