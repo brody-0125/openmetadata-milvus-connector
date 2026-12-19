@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Fixed
+
+- Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.
+
+## [0.2.0] - 2026-12-18
+
+### Added
+
+- Export the full deletion review list with `sync --candidate-report`.
+- Report per-asset failures and warnings from ingestion workflows.
+
+### Changed
+
+- Verify service ownership, aliases, and nested column annotations before advancing the catalog checkpoint.
+- Keep CLI soft deletion disabled by default, and verify pending deletions in the catalog after a lost response.
+
+### Fixed
+
+- Deduplicate lineage edges and close worker-owned HTTP sessions when ingestion completes.
+
+See the [0.2.0 upgrade notes](https://github.com/brody-0125/openmetadata-milvus-connector/releases/tag/v0.2.0) for the required workflow configuration.
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- Discover Milvus metadata for OpenMetadata and search vector fields through the catalog.
+- Provide a Python CustomDatabase source and the `om-milvus` CLI.
+
+[Unreleased]: https://github.com/brody-0125/openmetadata-milvus-connector/compare/v0.2.0...main
+[0.2.0]: https://github.com/brody-0125/openmetadata-milvus-connector/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/brody-0125/openmetadata-milvus-connector/releases/tag/v0.1.0

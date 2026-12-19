@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from yaml.nodes import MappingNode
 
 from .catalog import DEFINITION, Catalog
 from .config import Options
@@ -50,13 +51,37 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    """Reject repeated explicit mapping keys before expanding YAML merges."""
+
+    def __init__(self, stream: str) -> None:
+        super().__init__(stream)
+        self._checked_mappings: set[MappingNode] = set()
+
+    def flatten_mapping(self, node: MappingNode) -> None:
+        if node not in self._checked_mappings:
+            self._checked_mappings.add(node)
+            keys: set[object] = set()
+            for key_node, _ in node.value:
+                # Merge keys are special YAML tags, not regular mapping keys.
+                key = (
+                    ("yaml-merge",)
+                    if key_node.tag == "tag:yaml.org,2002:merge"
+                    else self.construct_object(key_node)
+                )
+                if key in keys:
+                    raise ConfigurationError("DUPLICATE_CONFIGURATION_KEY")
+                keys.add(key)
+        super().flatten_mapping(node)
+
+
 def load(path: Path) -> tuple[Options, dict]:
     try:
         with path.open("rb") as stream:
             raw = stream.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ConfigurationError("CONFIGURATION_LIMIT")
-        cfg = yaml.safe_load(raw.decode("utf-8"))
+        cfg = yaml.load(raw.decode("utf-8"), Loader=_ConfigLoader)
         if not isinstance(cfg, dict) or set(cfg) - {"connector", "catalog"}:
             raise ConfigurationError("UNKNOWN_SECTION")
         o = Options.parse(cfg["connector"])
