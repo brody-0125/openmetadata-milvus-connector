@@ -33,19 +33,23 @@ are opt-in and use disposable resources.
 
 ## Publish deliberately
 
-1. Review a build-only run and approve the exact commit on `main`. Following
-   the repository's PR workflow, prepare the desired version before tagging.
-2. Create the matching GitHub release tag, such as `v0.2.0`. In **Actions →
-   Build and check Python distributions → Run workflow**, select that tag
-   under **Tags**, then check **Publish the selected release tag to PyPI**.
-   A branch, a different version tag, or a commit outside `main` cannot publish.
+1. Open a release PR to update `pyproject.toml` and move the relevant
+   `[Unreleased]` entries to a dated release in `CHANGELOG.md`.
+2. Once CI passes and the PR merges, publish a stable GitHub Release with the
+   matching `v<version>` tag on that exact commit. Use the dated changelog
+   entry as the release notes. The workflow checks the tag, changelog and
+   main ancestry before it can upload to PyPI. Drafts, prereleases, tags
+   without a published release and ordinary PRs do not auto-publish.
 3. After the publish job succeeds, verify both files on the PyPI project
    page and install the exact version in a clean environment:
 
    ~~~sh
-   python -m pip install openmetadata-milvus-connector==0.2.0
+   python -m pip install openmetadata-milvus-connector==0.2.1
    om-milvus --help
    ~~~
+
+If automatic publication fails and no files have reached PyPI, you can
+also run Actions against the same tag with **Publish** selected.
 
 If PyPI returns `invalid-publisher`, compare the five values above with the
 active **PyPI** (not TestPyPI) publisher. After correcting the configuration,
