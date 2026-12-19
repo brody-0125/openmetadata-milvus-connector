@@ -16,7 +16,7 @@ from .catalog import DEFINITION, Catalog
 from .config import Options
 from .contracts import Metadata
 from .engine import Engine
-from .errors import ConfigurationError, Problem
+from .errors import CatalogError, ConfigurationError, Problem
 from .model import compact, matching
 from .search_window import unique_tables
 from .transport import HTTP
@@ -104,6 +104,11 @@ def execute(args: argparse.Namespace) -> dict:
     o, cfg = load(args.config)
     if args.command == "check":
         return Engine(o, None).check()
+    if args.command == "search":
+        if not 1 <= args.limit <= 10_000 or args.offset < 0:
+            raise ConfigurationError("INVALID_SEARCH_WINDOW")
+        if args.dimension is not None and args.dimension < 1:
+            raise ConfigurationError("INVALID_SEARCH_DIMENSION")
     if not cfg.get("url"):
         raise ConfigurationError("MISSING_CATALOG_URL")
     transport = HTTP(
@@ -137,16 +142,25 @@ def execute(args: argparse.Namespace) -> dict:
                     return Engine(o, cat, on_candidate=emit).run()
             except OSError:
                 raise ConfigurationError("CANDIDATE_REPORT_UNAVAILABLE") from None
-        if not 1 <= args.limit <= 10_000 or args.offset < 0:
-            raise ConfigurationError("INVALID_SEARCH_WINDOW")
         skip = args.offset
         result: list[Metadata] = []
         tables = stack.enter_context(unique_tables(cat.scan(o.service)))
         for t in tables:
             definition = (t.get("extension") or {}).get(DEFINITION)
-            if not definition:
+            if definition is None:
                 continue
-            d = json.loads(definition)
+            try:
+                d = json.loads(definition)
+            except (ValueError, TypeError, RecursionError):
+                raise CatalogError("INVALID_SEARCH_DEFINITION", "search") from None
+            if (
+                not isinstance(d, dict)
+                or type(d.get("format")) is not int
+                or d["format"] != 1
+                or not isinstance(d.get("instance"), str)
+                or not d["instance"]
+            ):
+                raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
             if d.get("instance") != o.instance:
                 continue
             for v in matching(
