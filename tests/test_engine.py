@@ -364,3 +364,54 @@ def test_source_marker_never_reaches_reporting_catalog_or_journal(options, direc
     assert rep["status"] == "FAILED"
     assert marker not in compact(rep) + repr(api.objects) + caplog.text
     assert marker.encode() not in Path(options.statePath).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("enabled", "changed", "held"),
+    [(False, "count", False), (True, "count", True), (False, "identity", True), (False, "field", True)],
+)
+def test_check_only_fences_partition_count_when_enabled(options, directory, raw, enabled, changed, held):
+    raw["num_partitions"] = 1
+
+    def change(action, db, kwargs):
+        if action == "describe_collection" and directory.calls[action] == 2:
+            if changed == "count":
+                raw["num_partitions"] = 2
+            elif changed == "identity":
+                raw["collection_id"] += 1
+            else:
+                raw["fields"][2]["params"]["dim"] = 96
+
+    directory.before = change
+    engine = Engine(
+        replace(options, includePartitions=enabled, maxConsistencyRetries=0),
+        None,
+        factory=directory.factory,
+    )
+    if held:
+        with pytest.raises(Problem, match="COLLECTION_CHANGED"):
+            engine.check()
+    else:
+        assert engine.check()["checks"][0]["detail"] == "OK"
+        assert not directory.calls["list_partitions"]
+
+
+def test_disabled_partition_scan_preserves_catalog_count_and_details(options, directory, raw, api):
+    raw["num_partitions"] = 1
+    directory.partitions = ["first"]
+    o = replace(options, includePartitionDetails=True, maxConsistencyRetries=0)
+    assert execute(o, directory, api)["status"] == "SUCCESS"
+    saved = deepcopy(api.definition())
+    listed = directory.calls["list_partitions"]
+    next_describe = directory.calls["describe_collection"] + 2
+
+    def add_partition(action, db, kwargs):
+        if action == "describe_collection" and directory.calls[action] == next_describe:
+            raw["num_partitions"] = 2
+            directory.partitions.append("second")
+
+    directory.before = add_partition
+    assert execute(o, directory, api, includePartitions=False)["status"] == "SUCCESS"
+    assert directory.calls["list_partitions"] == listed
+    assert api.definition()["num_partitions"] == saved["num_partitions"] == 1
+    assert api.definition()["partitionDetails"] == saved["partitionDetails"]
