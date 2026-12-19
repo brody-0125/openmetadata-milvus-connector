@@ -7,20 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
 ### Changed
 
 - Refresh Milvus-managed column descriptions without replacing catalog edits.
+- Publish the tested distributions to PyPI when a stable GitHub release is published.
 
 ### Fixed
 
 - Ignore count-only partition changes during collection verification when partition metadata is disabled.
 - Report unstable catalog traversal instead of counting repeated table IDs in CLI search.
-
 - Reject nonpositive vector dimensions in CLI search before contacting the catalog.
-
 - Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.
 - Reject malformed catalog page rows before returning search matches from that page.
-
 - Report invalid or unsupported managed definition formats when searching catalog vectors.
 
 ## [0.2.0] - 2026-12-18
@@ -48,6 +48,7 @@ See the [0.2.0 upgrade notes](https://github.com/brody-0125/openmetadata-milvus-
 - Discover Milvus metadata for OpenMetadata and search vector fields through the catalog.
 - Provide a Python CustomDatabase source and the `om-milvus` CLI.
 
-[Unreleased]: https://github.com/brody-0125/openmetadata-milvus-connector/compare/v0.2.0...main
+[Unreleased]: https://github.com/brody-0125/openmetadata-milvus-connector/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/brody-0125/openmetadata-milvus-connector/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brody-0125/openmetadata-milvus-connector/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/brody-0125/openmetadata-milvus-connector/releases/tag/v0.1.0

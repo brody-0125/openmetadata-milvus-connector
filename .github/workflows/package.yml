@@ -2,6 +2,8 @@ name: Build and check Python distributions
 
 on:
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       publish:
@@ -24,7 +26,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Verify release tag and main ancestry
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: >-
+          (github.event_name == 'release' && !github.event.release.prerelease) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish)
         run: |
           python .github/scripts/check_release_ref.py
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
@@ -115,7 +119,10 @@ jobs:
           python -m mypy --config-file .github/scripts/sdk_mypy.ini src/om_milvus/source.py tests/typing_sdk.py
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
+    if: >-
+      github.ref_type == 'tag' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
     needs: [build, verify, sdk]
     runs-on: ubuntu-latest
     concurrency:
