@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 import yaml
@@ -17,6 +18,7 @@ from .contracts import Metadata
 from .engine import Engine
 from .errors import CatalogError, ConfigurationError, Problem
 from .model import compact, matching
+from .search_window import unique_tables
 from .transport import HTTP
 
 
@@ -117,7 +119,8 @@ def execute(args: argparse.Namespace) -> dict:
         timeout=o.timeout,
     )
     cat = Catalog(transport, o.maxRetries)
-    try:
+    with ExitStack() as stack:
+        stack.callback(transport.close)
         if args.command == "init":
             cat.init(o.service)
             return {"service": o.service, "status": "READY"}
@@ -141,7 +144,8 @@ def execute(args: argparse.Namespace) -> dict:
                 raise ConfigurationError("CANDIDATE_REPORT_UNAVAILABLE") from None
         skip = args.offset
         result: list[Metadata] = []
-        for t in cat.scan(o.service):
+        tables = stack.enter_context(unique_tables(cat.scan(o.service)))
+        for t in tables:
             definition = (t.get("extension") or {}).get(DEFINITION)
             if definition is None:
                 continue
@@ -182,8 +186,6 @@ def execute(args: argparse.Namespace) -> dict:
                     }
                 )
         return {"matches": result, "nextOffset": None}
-    finally:
-        transport.close()
 
 
 def main(argv: list[str] | None = None) -> int:

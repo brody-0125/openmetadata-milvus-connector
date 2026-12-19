@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refresh Milvus-managed column descriptions without replacing catalog edits.
 
 ### Fixed
+- Report unstable catalog traversal instead of counting repeated table IDs in CLI search.
 
 - Reject nonpositive vector dimensions in CLI search before contacting the catalog.
 
