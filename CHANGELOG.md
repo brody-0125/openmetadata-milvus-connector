@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh Milvus-managed column descriptions without replacing catalog edits.
+
 ### Fixed
 
 - Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.

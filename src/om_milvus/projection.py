@@ -188,6 +188,14 @@ def merge_columns(
         merged = col.copy()
         if not changed:
             merged.update({k: prior[k] for k in _PRESERVE if k in prior})
+            previous_description = src.get("description")
+            incoming_description = col.get("description")
+            if (
+                previous_description
+                and incoming_description
+                and prior.get("description") == previous_description
+            ):
+                merged["description"] = incoming_description
         if prior.get("children") and not col.get("children"):
             _guard_removed(
                 {c["name"]: c for c in prior["children"]},
