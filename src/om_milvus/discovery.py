@@ -172,6 +172,8 @@ def _describe(reader: Reader, name: str) -> _Description:
     if not isinstance(raw, dict) or raw.get("collection_name") != name:
         raise IncompleteMetadata("COLLECTION_CHANGED", "identity")
     definition = model.definition(raw, reader.db, reader.o)
+    if not reader.o.includePartitions:
+        definition.pop("num_partitions", None)
     lookup = model.FieldLookup(definition["fields"])
     bindings = None
     shape: Metadata = {"schema": definition}
@@ -227,10 +229,8 @@ def build(reader: Reader, name: str, prev: Metadata) -> Bundle:
         o.includePartitions and o.includePartitionDetails,
         lambda: _partitions(reader, b),
     )
-    if not o.includePartitions:
-        d.pop("num_partitions", None)
-        if "num_partitions" in prev:
-            d["num_partitions"] = prev["num_partitions"]
+    if not o.includePartitions and "num_partitions" in prev:
+        d["num_partitions"] = prev["num_partitions"]
 
     _observe(reader, b)
     if o.verifyCollectionIdentity:
