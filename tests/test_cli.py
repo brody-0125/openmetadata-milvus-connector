@@ -137,3 +137,14 @@ def test_configuration_preserves_explicit_yaml_merge_override(config):
     path.write_text(body)
     options, _ = cli.load(path)
     assert options.timeout == 20
+
+
+@pytest.mark.parametrize("dimension", ["0", "-1"])
+def test_cli_rejects_nonpositive_search_dimension_before_catalog_access(
+    dimension, monkeypatch, config, capsys
+):
+    accesses = []
+    monkeypatch.setattr(cli, "HTTP", lambda *args, **kwargs: accesses.append((args, kwargs)))
+    assert cli.main([*config, "search", "--dimension", dimension]) == 2
+    assert not accesses
+    assert json.loads(capsys.readouterr().err)["error"] == "INVALID_SEARCH_DIMENSION"
