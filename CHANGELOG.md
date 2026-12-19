@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Report unstable catalog traversal instead of counting repeated table IDs in CLI search.
 
 - Reject duplicate keys in CLI YAML configuration instead of silently applying the last entry.
 

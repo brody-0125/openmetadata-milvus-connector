@@ -108,6 +108,12 @@ The CLI reads at most 1 MiB of YAML. Registry input is limited to 4 MiB of UTF-8
 and 10,000 declarations in total. Oversized inputs fail before ingestion. Search returns at most
 1,000 matches by default. Use `--limit` (1 to 10,000) and continue with `--offset` equal to
 `nextOffset` until that field is null. Keep the catalog stable while paging.
+Search reports `UNSTABLE_SEARCH_PAGE` if a table ID repeats in the portion it scans
+(fully qualified name is used when no ID is supplied). It returns no matches or
+continuation on that error; retry against a stable catalog from the first window.
+Each invocation uses a disposable local index of scanned identities in the system
+temporary directory. It does not materialize all tables, compare different CLI
+invocations, or guarantee a catalog snapshot.
 
 Full multi-database runs compare the visible database names, including empty databases,
 against a confirmed inventory for the same service ID, endpoint, instance, authentication
