@@ -6,14 +6,20 @@ Discover Milvus collections in OpenMetadata and find the specific vector field t
 
 Milvus access is limited to metadata reads. The connector never loads a collection, queries rows, samples vectors or runs a similarity search. It writes catalog entities in OpenMetadata and keeps verified checkpoints in local SQLite.
 
-## Upgrade to 0.2.0
+## Install from PyPI
+
+With a Python 3.11 or 3.12 virtual environment activated, install the current release and check that the CLI is available:
 
 ~~~sh
-python -m pip install --upgrade openmetadata-milvus-connector==0.2.0
+python -m pip install --upgrade openmetadata-milvus-connector
 om-milvus --help
 ~~~
 
-Before restarting a workflow, set `includeTables: true` and `includeCustomProperties: true` in [the pipeline](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/examples/workflow.yaml). Define each filter once. Set `includeTags: false` to skip automatic tags. The worker must be able to read the configured source class and shared property definitions.
+For an exact version pin, use the install command in the corresponding [release notes](https://github.com/brody-0125/openmetadata-milvus-connector/releases). For a source checkout, see [Run the CLI from a checkout](#run-the-cli-from-a-checkout).
+
+## Migration notes for 0.2.0
+
+When upgrading an existing workflow from before 0.2.0, set `includeTables: true` and `includeCustomProperties: true` in [the pipeline](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/examples/workflow.yaml). Define each filter once. Set `includeTags: false` to skip automatic tags. The worker must be able to read the configured source class and shared property definitions.
 
 - **Catalog integrity.** The connector checks service ownership, reserves aliases before writes and verifies nested column annotations before advancing a checkpoint. Duplicate lineage declarations produce one edge.
 - **Deletion recovery.** CLI soft deletion stays off by default. Retries, lost database visibility and even empty CLI filter mappings block deletion. After a lost response, the next run checks the catalog before retiring the pending operation. See [UUID approval and recovery](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/configuration.md#guarded-soft-deletion).
@@ -27,7 +33,7 @@ Before restarting a workflow, set `includeTables: true` and `includeCustomProper
 - An exact catalog search checks every condition on the **same field**. A requested metric and algorithm must belong to the **same index**. Binary dimensions use bits, and sparse vectors have no invented dimension.
 - A second read checks collection identity. Failed details hold the affected table at the last verified version. Unknown or re-created identities, annotation conflicts and unverified writes appear in the report.
 
-## Run the CLI
+## Run the CLI from a checkout
 
 Use Python 3.11 or 3.12 in a fresh virtual environment. These commands start at the repository root with the environment activated.
 
