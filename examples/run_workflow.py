@@ -12,6 +12,17 @@ from metadata.workflow.metadata import MetadataWorkflow
 
 def main(path: Path) -> None:
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    sink = config.get("sink") if isinstance(config, dict) else None
+    if not isinstance(sink, dict) or sink.get("type") != "metadata-rest":
+        raise ValueError("The Milvus example requires sink.type: metadata-rest")
+    settings = sink.get("config")
+    if not isinstance(settings, dict):
+        raise ValueError("The Milvus example requires a sink.config mapping")
+    if settings.get("enable_async_pipeline") is not False:
+        raise ValueError("Set sink.config.enable_async_pipeline: false for readback after each write")
+    batch_size = settings.get("bulk_sink_batch_size")
+    if type(batch_size) is not int or batch_size != 1:
+        raise ValueError("Set sink.config.bulk_sink_batch_size: 1 for readback after each write")
     server = config["workflowConfig"]["openMetadataServerConfig"]
     server["securityConfig"]["jwtToken"] = os.environ["OM_JWT"]
     workflow = MetadataWorkflow.create(config)
