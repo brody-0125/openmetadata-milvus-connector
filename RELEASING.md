@@ -44,7 +44,7 @@ are opt-in and use disposable resources.
    page and install the exact version in a clean environment:
 
    ~~~sh
-   python -m pip install openmetadata-milvus-connector==0.2.1
+   python -m pip install openmetadata-milvus-connector==0.2.2
    om-milvus --help
    ~~~
 
