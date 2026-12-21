@@ -87,13 +87,13 @@ the source class alone. Configure the connection options separately in the worke
 Both bootstrap and ingestion must be able to read the expected source class on the service.
 A masked or conflicting binding blocks writes.
 
-1. Use a worker with the matching OpenMetadata ingestion SDK and this connector. The tested ingestion package version is 2.0.5.1. Keep the platform's dependency constraints in effect.
+1. Use a worker with the matching OpenMetadata ingestion SDK and this connector. Installed-wheel CI tests ingestion SDK versions **2.0.5.1** and **2.1.2.0**. The [validation notes](validation.md) list the separate local OpenMetadata and Milvus server combinations. Keep the platform's dependency constraints in effect.
 2. Run CLI `init` once for the same service, with permission to register custom properties on the database and table entity types and create the service. Existing incompatible types block registration. Grant the runtime account read access to those types and service plus the catalog read/write access needed for its scope.
 3. Edit a local copy of [workflow.yaml](../examples/workflow.yaml). The SDK `hostPort` ends at `/api`. Keep `connectionOptions` values as strings. Set each filter once, preferably under `sourceConfig.config`. The CLI reads the same options in native YAML types.
 4. Mount the same durable state file for successive runs. Supply Milvus credentials and the catalog JWT in the worker. Run `python examples/run_workflow.py local/workflow.yaml`.
 5. Keep `enable_async_pipeline` false and `bulk_sink_batch_size` 1. A yielded create must be visible when the source resumes. Leave `markDeletedTables`, `markDeletedSchemas`, `markDeletedDatabases` and `overrideMetadata` false. The adapter rejects unsafe overrides.
 
-The CLI owns HTTP sessions. In SDK mode the workflow owns its authenticated catalog client and the sink. SDK initialization and sink behavior have separate transport and timeout policies. The adapter uses the 2.0.5.1 client's version-specific `_request` method for per-call timeouts, raw status handling and a zero SDK retry budget on connector requests. Run the SDK tests when changing ingestion versions.
+The CLI owns HTTP sessions. In SDK mode the workflow owns its authenticated catalog client and the sink. SDK initialization and sink behavior have separate transport and timeout policies. For its own requests the adapter calls the SDK client's private `_request` method with a per-call timeout, raw response handling and SDK retries disabled. CI exercises the transport contract with each tested SDK version. Run those tests before using a different version; this private method is not a compatibility guarantee.
 
 For workflow filters the connector delegates to the installed SDK helpers for databases, schemas
 and tables. They match from the start of a name, ignoring case. Excludes win. Use a leading `.*`
