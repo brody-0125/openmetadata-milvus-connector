@@ -70,7 +70,7 @@ jobs:
           python -m pip install "${wheels[0]}[test]"
           python -m pip check
           smoke="$(mktemp -d)"
-          cp -R tests "$smoke/tests"
+          cp -R tests examples "$smoke/"
           cd "$smoke"
           om-milvus --help
           python -m pytest -q -ra tests
@@ -111,7 +111,7 @@ jobs:
           smoke="$(mktemp -d)"
           cp -R tests examples "$smoke/"
           cd "$smoke"
-          python -m pytest -q -ra tests/test_workflow_sdk.py tests/test_sdk_*.py --junitxml=sdk.xml
+          python -m pytest -q -ra tests/test_workflow_runner.py tests/test_workflow_sdk.py tests/test_sdk_*.py --junitxml=sdk.xml
           python "$GITHUB_WORKSPACE/.github/scripts/check_sdk_tests.py" sdk.xml
       - name: Check request and diagnostic types against the installed SDK
         run: |

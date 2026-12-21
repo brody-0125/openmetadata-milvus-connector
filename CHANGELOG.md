@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject unsupported sink settings in the OpenMetadata example runner before starting ingestion.
+
 ## [0.2.1] - 2026-12-19
 
 ### Changed
