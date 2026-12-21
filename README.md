@@ -70,7 +70,7 @@ Install the connector alongside the matching ingestion SDK in a worker. Bootstra
 python examples/run_workflow.py local/workflow.yaml
 ~~~
 
-Use the synchronous `metadata-rest` sink with batch size 1 and all deletion and override flags disabled. Existing entities receive version-checked patches. The worker owns catalog authentication and the sink. Do not schedule concurrent writers for the same service. See [workflow constraints](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/configuration.md#openmetadata-workflow).
+Use the synchronous `metadata-rest` sink with batch size 1 and all deletion and override flags disabled. Existing entities receive version-checked patches. The worker owns catalog authentication and the sink. Do not schedule concurrent writers for the same service. See [workflow constraints](https://github.com/brody-0125/openmetadata-milvus-connector/blob/main/docs/configuration.md#openmetadata-workflow).
 
 ## Compatibility and tests
 
@@ -85,7 +85,7 @@ ruff format --check src tests examples
 
 The SDK tests run on ingestion 2.0.5.1 and 2.1.2.0 in dedicated CI jobs. The standalone CLI install
 may skip them. Use [the integration instructions](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/integration.md) for real server tests and the
-[workflow configuration](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/configuration.md#openmetadata-workflow) when upgrading an existing pipeline.
+[workflow configuration](https://github.com/brody-0125/openmetadata-milvus-connector/blob/main/docs/configuration.md#openmetadata-workflow) when upgrading an existing pipeline.
 In particular, set `includeCustomProperties: true` and `includeTables: true` before running the workflow.
 
 The connector is distributed under the [Apache License 2.0](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/LICENSE). OpenMetadata, Milvus and their SDKs are separate dependencies with their own licenses. [LoomAtlas](https://github.com/brody-0125/loomatlas) is a separate CC0 1.0 dataset.
