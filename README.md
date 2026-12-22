@@ -1,6 +1,6 @@
 # OpenMetadata Milvus Connector
 
-[한국어](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/README.ko.md) · [Configuration](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/configuration.md) · [Architecture](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/architecture.md) · [Validation](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/validation.md) · [Releasing](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/RELEASING.md) · [Apache 2.0](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/LICENSE)
+[한국어](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/README.ko.md) · [Configuration](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/configuration.md) · [Architecture](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/architecture.md) · [Validation](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/docs/validation.md) · [Current release guide](https://github.com/brody-0125/openmetadata-milvus-connector/blob/main/RELEASING.md) · [Apache 2.0](https://github.com/brody-0125/openmetadata-milvus-connector/blob/v0.2.0/LICENSE)
 
 Discover Milvus collections in OpenMetadata and find the specific vector field that matches a dimension, metric, index and function. This independent Python connector works as a standalone CLI or an OpenMetadata `CustomDatabase` source.
 
