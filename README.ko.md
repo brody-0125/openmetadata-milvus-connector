@@ -4,6 +4,15 @@
 
 Milvus 컬렉션의 필드·인덱스·함수·별칭을 OpenMetadata에 등록하는 독립 Python 커넥터입니다. CLI로 실행하거나 OpenMetadata의 `CustomDatabase` 소스로 사용할 수 있습니다. Milvus에서는 메타데이터만 읽습니다. 행과 벡터 값 조회, 유사도 검색, 컬렉션 로드 작업은 수행하지 않습니다.
 
+[Milvus 메타데이터 수집 가이드](docs/ingest-milvus-into-openmetadata.md) · [필드 매핑](docs/milvus-metadata-mapping.md)
+
+| Milvus | OpenMetadata |
+| --- | --- |
+| Database | Database → 가상 스키마 `default` |
+| Collection | Table |
+| Field | Column |
+| Vector dimension, index, metric | Table → `milvusDefinition` |
+
 ## 0.2.0으로 업그레이드
 
 ~~~powershell

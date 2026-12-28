@@ -6,6 +6,15 @@ Discover Milvus collections in OpenMetadata and find the specific vector field t
 
 Milvus access is limited to metadata reads. The connector never loads a collection, queries rows, samples vectors or runs a similarity search. It writes catalog entities in OpenMetadata and keeps verified checkpoints in local SQLite.
 
+[How to ingest Milvus metadata into OpenMetadata](https://github.com/brody-0125/openmetadata-milvus-connector/blob/main/docs/ingest-milvus-into-openmetadata.md) · [All guides](https://github.com/brody-0125/openmetadata-milvus-connector/blob/main/docs/index.md)
+
+| Milvus | OpenMetadata |
+| --- | --- |
+| Database | Database → synthetic schema `default` |
+| Collection | Table |
+| Field | Column |
+| Vector dimension, index, metric | Table → `milvusDefinition` |
+
 ## Install from PyPI
 
 With a Python 3.11 or 3.12 virtual environment activated, install the current release and check that the CLI is available:
