@@ -193,6 +193,21 @@ def test_duplicate_configuration_key_fails_before_source_access(suffix, monkeypa
     assert json.loads(capsys.readouterr().err)["error"] == "DUPLICATE_CONFIGURATION_KEY"
 
 
+@pytest.mark.parametrize("kind", ["database", "schema", "table"])
+def test_duplicate_json_filter_fails_before_source_access(kind, monkeypatch, config, capsys):
+    path = cli.Path(config[1])
+    cfg = yaml.safe_load(path.read_text())
+    cfg["connector"][kind + "FilterPattern"] = '{"includes":["SYNTHETIC_CANARY"],"includes":["items"]}'
+    path.write_text(yaml.safe_dump(cfg))
+    accesses = []
+    monkeypatch.setattr(cli, "Engine", lambda *args: accesses.append(args))
+    assert cli.main([*config, "check"]) == 2
+    observed = capsys.readouterr()
+    assert not accesses and not observed.out
+    assert json.loads(observed.err)["error"] == "INVALID_FILTER"
+    assert "SYNTHETIC_CANARY" not in observed.err
+
+
 def test_configuration_preserves_explicit_yaml_merge_override(config):
     path = cli.Path(config[1])
     body = path.read_text().replace("  timeout: 30\n", "  <<: {timeout: 10}\n  timeout: 20\n")

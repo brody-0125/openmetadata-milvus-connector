@@ -109,6 +109,16 @@ def test_unsupported_options_raise_before_any_network_calls(connection_options, 
     assert not metadata.client.mock_calls
 
 
+@pytest.mark.parametrize("kind", ["database", "schema", "table"])
+def test_workflow_rejects_duplicate_json_filter_before_access(
+    kind, connection_options, configure, metadata
+):
+    connection_options[kind + "FilterPattern"] = '{"excludes":["first"],"excludes":["second"]}'
+    with pytest.raises(ConfigurationError, match="^configuration/INVALID_FILTER$"):
+        configure()
+    assert not metadata.client.mock_calls
+
+
 def test_transport_limits_are_applied_to_each_sdk_request(metadata):
     from om_milvus.source import SDKTransport
 
