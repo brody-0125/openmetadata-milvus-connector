@@ -135,6 +135,33 @@ def test_excludes_win_and_fqns_are_quoted():
     assert fqn("vector.v1", "catalog", "default", "items") == '"vector.v1".catalog.default.items'
 
 
+@pytest.mark.parametrize("kind", ["database", "schema", "table"])
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        '{"includes": ["first"], "includes": ["second"]}',
+        '{"excludes": ["first"], "excludes": ["second"]}',
+        '{"includes": ["same"], "includes": ["same"]}',
+        r'{"includes": ["first"], "inclu\u0064es": ["second"]}',
+    ],
+)
+def test_json_filter_rejects_duplicate_member_names(kind, encoded):
+    with pytest.raises(Problem, match="^configuration/INVALID_FILTER$"):
+        parse(**{kind + "FilterPattern": encoded})
+
+
+@pytest.mark.parametrize("kind", ["database", "schema", "table"])
+def test_json_and_mapping_filter_options_are_equivalent(kind):
+    data = {"includes": ["^pub"], "excludes": ["private$"]}
+    for value in (data, json.dumps(data)):
+        options = parse(**{kind + "FilterPattern": value})
+        assert getattr(options, kind + "FilterPattern") == data
+        assert options.allowed(kind, "public", "a.b.c.public")
+        assert not options.allowed(kind, "pub_private", "a.b.c.pub_private")
+        assert not options.allowed(kind, "other", "a.b.c.other")
+    assert getattr(parse(**{kind + "FilterPattern": "null"}), kind + "FilterPattern") is None
+
+
 @pytest.mark.parametrize("value", [None, "", "1bad", "has space", "a/b", "a.b", "a" * 256])
 def test_invalid_identifier(value):
     with pytest.raises(Problem, match="INVALID_IDENTIFIER"):
