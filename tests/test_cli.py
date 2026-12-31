@@ -54,6 +54,10 @@ def test_cli_search_hits_only_the_correct_field(options, directory, api, monkeyp
     matches = json.loads(capsys.readouterr().out)["matches"]
     assert len(matches) == 1 and matches[0]["field"] == ["pattern"]
     assert matches[0]["table"] == "samples.default.default.fabric"
+    assert cli.main([*args, "ip"]) == 0
+    assert json.loads(capsys.readouterr().out)["matches"] == matches
+    assert cli.main([*args, "unknown"]) == 0
+    assert json.loads(capsys.readouterr().out)["matches"] == []
 
 
 def _fake_vector_catalog(monkeypatch, definitions):
@@ -229,3 +233,26 @@ def test_cli_rejects_nonpositive_search_dimension_before_catalog_access(
     assert cli.main([*config, "search", "--dimension", dimension]) == 2
     assert not accesses
     assert json.loads(capsys.readouterr().err)["error"] == "INVALID_SEARCH_DIMENSION"
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        *[
+            [flag, value]
+            for flag in ("--vector-type", "--metric", "--algorithm", "--function")
+            for value in ("", " \t ")
+        ],
+        ["--metric="],
+        ["--dimension", "1536", "--metric", ""],
+    ],
+)
+def test_cli_rejects_blank_search_filters_before_catalog_access(filters, monkeypatch, config, capsys):
+    def unexpected_http(*args, **kwargs):
+        pytest.fail("Blank filters must fail before constructing the transport")
+
+    monkeypatch.setattr(cli, "HTTP", unexpected_http)
+    assert cli.main([*config, "search", *filters]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert json.loads(captured.err) == {"error": "INVALID_SEARCH_FILTER", "stage": "configuration"}
