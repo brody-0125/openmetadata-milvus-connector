@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 from yaml.nodes import MappingNode
 
-from .catalog import DEFINITION, Catalog
+from .catalog import DEFINITION, Catalog, supported_format
 from .config import Options
 from .contracts import Metadata
 from .engine import Engine
@@ -154,9 +154,7 @@ def execute(args: argparse.Namespace) -> dict:
             except (ValueError, TypeError, RecursionError):
                 raise CatalogError("INVALID_SEARCH_DEFINITION", "search") from None
             if (
-                not isinstance(d, dict)
-                or type(d.get("format")) is not int
-                or d["format"] != 1
+                not supported_format(d)
                 or not isinstance(d.get("instance"), str)
                 or not d["instance"]
             ):
