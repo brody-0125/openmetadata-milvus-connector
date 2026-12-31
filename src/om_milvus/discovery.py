@@ -69,8 +69,10 @@ def _indexes(reader: Reader, b: Bundle, prev: Metadata, lookup: model.FieldLooku
             if (idx["kind"] == "SCALAR" and not o.includeScalarIndexes) or (
                 idx["kind"].startswith("JSON") and not o.includeJsonIndexes
             ):
-                if n in before:
-                    out.append(before[n])
+                # A dropped index name can be reused on another field.
+                old = before.get(n)
+                if old and old.get("kind") == idx["kind"] and old["path"] == idx["path"]:
+                    out.append(old)
                 state[n] = {"status": "DISABLED"}
                 continue
             out.append(idx)

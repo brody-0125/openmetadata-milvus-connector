@@ -12,6 +12,7 @@ import pytest
 from om_milvus.catalog import Catalog
 from om_milvus.engine import Engine
 from om_milvus.errors import CatalogError, StateError, http_error
+from om_milvus.model import matching
 from om_milvus.reader import Meter, Reader
 from om_milvus.state import exclusive
 
@@ -193,3 +194,47 @@ def test_engine_cannot_double_count_a_run(options, api, directory):
     assert engine.run()["status"] == "SUCCESS"
     with pytest.raises(StateError, match="ENGINE_ALREADY_USED"):
         engine.run()
+
+
+@pytest.mark.parametrize("kind", ["scalar", "json"])
+@pytest.mark.parametrize("reuse", [False, True])
+def test_excluded_index_does_not_resurrect_a_vector_binding(
+    options, api, directory, raw, kind, reuse
+):
+    raw["fields"].append(field("attrs", 106, "JSON"))
+    selected = replace(options, includeScalarIndexes=False, includeJsonIndexes=False)
+    current = directory.indexes["default", "fabric"] = indexes()
+    assert sync(selected, api, directory)["status"] == "SUCCESS"
+    column = api.table()["columns"][2]
+    column["description"] = "Curated pattern"
+    before = api.definition()["indexes"]
+    expected = [i for i in before if i["name"] != "pattern_idx"]
+    del current["pattern_idx"]
+    name = "pattern_idx" if reuse else "caption_idx"
+    replacement = {"index_name": name, "field_name": "caption", "index_type": "INVERTED"}
+    if kind == "json":
+        replacement.update(field_name="attrs", json_path='attrs["tag"]', json_cast_type="varchar")
+    current[name] = replacement
+
+    writes = len(api.writes)
+    for _ in range(2):
+        assert sync(selected, api, directory)["status"] == "SUCCESS"
+        assert api.definition()["indexes"] == expected
+        assert not list(matching(api.definition(), dimension=1536, metric="IP", algorithm="HNSW"))
+        assert "HNSW" not in api.table()["extension"]["milvusVectors"]
+        assert api.table()["columns"][2]["description"] == "Curated pattern"
+        assert len(api.writes) == writes + 1
+
+
+@pytest.mark.parametrize("target", ["caption", "id"])
+def test_disabled_scalar_index_must_still_refer_to_the_original_field(
+    options, api, directory, target
+):
+    index = {"index_name": "by_value", "field_name": "caption", "index_type": "INVERTED"}
+    directory.indexes["default", "fabric"] = {"by_value": index}
+    assert sync(options, api, directory)["status"] == "SUCCESS"
+    original = api.definition()["indexes"]
+    assert len(original) == 1
+    index["field_name"] = target
+    assert sync(replace(options, includeScalarIndexes=False), api, directory)["status"] == "SUCCESS"
+    assert api.definition()["indexes"] == (original if target == "caption" else [])
