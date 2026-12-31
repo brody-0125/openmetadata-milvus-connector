@@ -113,6 +113,91 @@ def test_search_rejects_invalid_definition_without_partial_output(
     assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
 
 
+def test_search_does_not_bind_a_string_index_path_to_a_nested_field(
+    options, config, monkeypatch, capsys
+):
+    definition = {
+        "format": 1,
+        "instance": options.instance,
+        "fields": [
+            {"path": ["ab"], "type": "FLOAT_VECTOR", "dimension": 64},
+            {
+                "type": "ARRAY_OF_STRUCT",
+                "children": [{"path": ["a", "b"], "type": "FLOAT_VECTOR", "dimension": 32}],
+            },
+        ],
+        "indexes": [
+            {"path": ["ab"], "type": "HNSW", "metric": "IP"},
+            {"path": ["a", "b"], "type": "HNSW", "metric": "MAX_SIM_COSINE"},
+        ],
+    }
+    args = [*config, "search", "--algorithm", "HNSW", "--dimension"]
+    _fake_vector_catalog(monkeypatch, [json.dumps(definition)])
+    for dimension, metric, expected in [
+        ("32", "IP", []),
+        ("64", "IP", [["ab"]]),
+        ("32", "MAX_SIM_COSINE", [["a", "b"]]),
+    ]:
+        assert cli.main([*args, dimension, "--metric", metric]) == 0
+        assert [m["field"] for m in json.loads(capsys.readouterr().out)["matches"]] == expected
+
+    definition["indexes"][0]["path"] = "ab"
+    _fake_vector_catalog(monkeypatch, [json.dumps(definition)])
+    assert cli.main([*args, "32", "--metric", "IP"]) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+
+@pytest.mark.parametrize("target", ["field", "index", "inputs", "outputs"])
+@pytest.mark.parametrize("path", ["ab", {"a": 1, "b": 2}, None, 42, [], [""], ["  "], ["a", 1]])
+def test_search_rejects_invalid_paths_without_partial_results(
+    options, config, monkeypatch, capsys, target, path
+):
+    good = _vector_definition(options.instance)
+    bad = json.loads(good)
+    if target == "field":
+        bad["fields"][0]["path"] = path
+    elif target == "index":
+        bad["indexes"] = [{"path": path, "type": "HNSW"}]
+    else:
+        fn = {"resolved": True, "type": "BM25", "inputs": [["text"]], "outputs": [["embedding"]]}
+        fn[target] = [path]
+        bad["functions"] = [fn]
+    _fake_vector_catalog(monkeypatch, [good, json.dumps(bad)])
+    assert cli.main([*config, "search"]) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+
+def test_search_checks_the_entire_current_definition_before_returning_a_page(
+    options, config, monkeypatch, capsys
+):
+    local = json.loads(_vector_definition(options.instance))
+    local["fields"].extend(
+        [
+            {"path": ["second"], "type": "FLOAT_VECTOR"},
+            {"path": "SYNTHETIC_CANARY", "type": "FLOAT_VECTOR"},
+        ]
+    )
+    _fake_vector_catalog(monkeypatch, [json.dumps(local)])
+    assert cli.main([*config, "search", "--limit", "1"]) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+
+def test_search_only_checks_paths_it_can_bind(options, config, monkeypatch, capsys):
+    foreign = json.loads(_vector_definition("other"))
+    foreign["indexes"] = [{"path": "ab"}]
+    local = json.loads(_vector_definition(options.instance))
+    local["functions"] = [{"resolved": False, "type": "BM25"}]
+    _fake_vector_catalog(monkeypatch, [json.dumps(foreign), json.dumps(local)])
+    assert cli.main([*config, "search"]) == 0
+    assert [m["field"] for m in json.loads(capsys.readouterr().out)["matches"]] == [["embedding"]]
+
+
 def test_search_skips_absent_and_other_instance_definitions(options, config, monkeypatch, capsys):
     _fake_vector_catalog(
         monkeypatch, [None, _vector_definition("other"), _vector_definition(options.instance)]

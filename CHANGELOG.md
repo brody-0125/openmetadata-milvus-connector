@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject malformed field paths in catalog searches instead of attributing an index or function to the wrong vector field.
 - Reject empty or whitespace-only values for `search` text filters before contacting the catalog. Omit a filter to leave it unrestricted.
 - Reject unsupported `milvusDefinition` versions during sync and recovery instead of treating JSON `true` or `1.0` as integer `1`.
 - Defer OpenMetadata catalog reads when HTTP 503 includes an active `Retry-After` delay or date.
