@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Defer OpenMetadata catalog reads when HTTP 503 includes an active `Retry-After` delay or date.
 - Reject duplicate member names in JSON-encoded filter options before opening a connection.
 
 ## [0.2.2] - 2026-12-21

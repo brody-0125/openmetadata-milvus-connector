@@ -95,6 +95,8 @@ A masked or conflicting binding blocks writes.
 
 The CLI owns HTTP sessions. In SDK mode the workflow owns its authenticated catalog client and the sink. SDK initialization and sink behavior have separate transport and timeout policies. For its own requests the adapter calls the SDK client's private `_request` method with a per-call timeout, raw response handling and SDK retries disabled. CI exercises the transport contract with each tested SDK version. Run those tests before using a different version; this private method is not a compatibility guarantee.
 
+If an OpenMetadata catalog read returns HTTP 503 with a positive `Retry-After` delay or a future HTTP date, the connector reports `HTTP_503` and defers the read to a later run. It does not sleep for the server's delay or schedule that run. An absent, empty, unparseable, zero or expired value leaves the normal `maxRetries` budget in effect. This does not change HTTP 429 handling or enable retries for writes.
+
 For workflow filters the connector delegates to the installed SDK helpers for databases, schemas
 and tables. They match from the start of a name, ignoring case. Excludes win. Use a leading `.*`
 for substring matches. Keep `useFqnForFiltering` in the pipeline. A conflicting value in connection

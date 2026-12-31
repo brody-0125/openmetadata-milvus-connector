@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import threading
 from contextlib import ExitStack
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import requests
@@ -13,11 +15,26 @@ from .contracts import Metadata
 from .errors import CatalogError, ConfigurationError, http_error
 
 
+def _cooldown_active(value: str) -> bool:
+    value = value.strip()
+    if value.isascii() and value.isdecimal():
+        return bool(value.strip("0"))
+    try:
+        until = parsedate_to_datetime(value)
+    except (ValueError, TypeError, OverflowError):
+        return False
+    # The legacy HTTP asctime format has no explicit zone.
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return until > datetime.now(UTC)
+
+
 def decode_response(resp: requests.Response) -> Metadata:
     if not 200 <= resp.status_code < 300:
-        if resp.status_code == 429 and getattr(resp, "headers", {}).get("Retry-After"):
-            # Defer to a later run rather than replaying a request during the server's cooldown.
-            raise CatalogError("HTTP_429")
+        delay = getattr(resp, "headers", {}).get("Retry-After")
+        if delay and (resp.status_code == 429 or (resp.status_code == 503 and _cooldown_active(delay))):
+            # Defer to a later run rather than sleeping a worker or replaying during the cooldown.
+            raise CatalogError(f"HTTP_{resp.status_code}")
         raise http_error(resp.status_code)
     try:
         result = resp.json() if resp.content else {}
