@@ -166,8 +166,8 @@ def test_generated_create_requests_validate(configure):
     assert request.columns[2].dataTypeDisplay == "FLOAT_VECTOR(1536)"
 
 
-@pytest.mark.parametrize("method", ["GET", "PUT", "PATCH"])
-def test_real_sdk_limit_and_cached_cooldown_never_replay_requests(method, monkeypatch):
+@pytest.fixture
+def unavailable_sdk(monkeypatch):
     from unittest.mock import Mock
 
     from metadata.ingestion.ometa.client import REST, ClientConfig
@@ -177,20 +177,39 @@ def test_real_sdk_limit_and_cached_cooldown_never_replay_requests(method, monkey
     from om_milvus.source import SDKTransport
 
     client = REST(ClientConfig(base_url="https://catalog.example.invalid/api"))
-    response = Response()
-    response.status_code = 429
-    response.url = "https://catalog.example.invalid/api/v1/tables"
-    response.headers["Retry-After"] = "60"
-    response._content = b"private detail"
-    request = Mock(return_value=response)
-    monkeypatch.setattr(client._session, "request", request)
+
+    def respond(status, delay):
+        response = Response()
+        response.status_code = status
+        response.url = "https://catalog.example.invalid/api/v1/tables"
+        response.headers["Retry-After"] = delay
+        response._content = b"private detail"
+        request = Mock(return_value=response)
+        monkeypatch.setattr(client._session, "request", request)
+        return Catalog(SDKTransport(SimpleNamespace(client=client), 12), attempts=3), request
+
     try:
-        catalog = Catalog(SDKTransport(SimpleNamespace(client=client), 12), attempts=3)
-        for _ in range(2):
-            with pytest.raises(CatalogError, match="SDK_RATE_LIMIT") as exc:
-                catalog.request(method, "/tables")
-            assert not exc.value.retryable and "private" not in str(exc.value)
-        assert request.call_count == 1
-        assert catalog.retries == 0
+        yield respond
     finally:
         client._session.close()
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT", "PATCH"])
+def test_real_sdk_limit_and_cached_cooldown_never_replay_requests(method, unavailable_sdk):
+    catalog, request = unavailable_sdk(429, "60")
+    for _ in range(2):
+        with pytest.raises(CatalogError, match="SDK_RATE_LIMIT") as exc:
+            catalog.request(method, "/tables")
+        assert not exc.value.retryable and "private" not in str(exc.value)
+    assert request.call_count == 1
+    assert catalog.retries == 0
+
+
+@pytest.mark.parametrize("delay", ["120", "Fri, 01 Jan 2100 00:00:00 GMT"])
+def test_real_sdk_defers_503_with_retry_after(unavailable_sdk, delay):
+    catalog, request = unavailable_sdk(503, delay)
+    with pytest.raises(CatalogError, match="HTTP_503") as err:
+        catalog.request("GET", "/tables")
+    assert not err.value.retryable and "private" not in str(err.value)
+    assert request.call_count == catalog.calls == 1
+    assert catalog.retries == 0

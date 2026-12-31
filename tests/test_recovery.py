@@ -237,3 +237,28 @@ def test_all_preflights_share_one_reader_per_database(options, directory, api, m
     assert sync(o, directory, api, approved)["deletion"]["deleted"] == 4
     assert len(checked) == 4 and len(set(checked)) == 1
     assert checked[0].closed
+
+
+def test_catalog_cooldown_does_not_count_as_a_clean_scan(protected, directory, api, monkeypatch):
+    from types import SimpleNamespace
+
+    from om_milvus.transport import decode_response
+
+    tid = api.table()["id"]
+    del directory.databases["default"]["fabric"]
+    assert sync(protected, directory, api)["deletion"]["deleted"] == 0
+
+    def unavailable(method, path, data):
+        assert method == "GET"
+        decode_response(SimpleNamespace(status_code=503, headers={"Retry-After": "120"}))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api, "before", unavailable)
+        patch.setattr("time.sleep", lambda _: None)
+        catalog = Catalog(api, attempts=2)
+        failed = Engine(protected, catalog, factory=directory.factory, approved=[tid]).run()
+    assert failed["status"] == "FAILED"
+    assert failed["catalogRetries"] == 0 and catalog.calls == 1
+    assert failed["issues"][0]["code"] == "HTTP_503"
+    assert sync(protected, directory, api, [tid])["deletion"]["deleted"] == 0
+    assert not deleted(api)

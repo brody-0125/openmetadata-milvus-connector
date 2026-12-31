@@ -111,3 +111,38 @@ def test_transport_failures_are_sanitized(monkeypatch, error, code, retryable):
         assert "CANARY_FREE_TEXT" not in str(caught.value)
     finally:
         h.close()
+
+
+@pytest.mark.parametrize(
+    ("delay", "defer"),
+    [
+        ("120", True),
+        ("Fri, 01 Jan 2100 00:00:00 GMT", True),
+        ("0", False),
+        ("Sun, 06 Nov 1994 08:49:37 GMT", False),
+        ("later", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_503_get_respects_catalog_cooldown(monkeypatch, delay, defer):
+    response = requests.Response()
+    response.status_code = 503
+    response._content = b"private detail"
+    if delay is not None:
+        response.headers["Retry-After"] = delay
+    request = Mock(return_value=response)
+    waits = []
+    monkeypatch.setattr(requests.Session, "request", request)
+    monkeypatch.setattr("time.sleep", waits.append)
+    http = HTTP("https://catalog.example.invalid/api/v1", "fixture")
+    try:
+        catalog = Catalog(http, attempts=2)
+        with pytest.raises(Problem, match="HTTP_503") as err:
+            catalog.request("GET", "/tables")
+        assert "private" not in str(err.value)
+        assert err.value.retryable is not defer
+        assert request.call_count == catalog.calls == (1 if defer else 3)
+        assert catalog.retries == len(waits) == (0 if defer else 2)
+    finally:
+        http.close()
