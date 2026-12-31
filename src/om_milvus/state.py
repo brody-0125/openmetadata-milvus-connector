@@ -184,12 +184,22 @@ class Journal:
             self.moved.add((db, prior["name"]))
             self.event(db, name, "RENAME_CANDIDATE", former=prior["name"], collectionId=cid)
 
-    def alias_available(self, db: str, name: str, cid: str, alias: str) -> bool:
-        prior = self.c.execute(
+    def alias_claim(self, db: str, alias: str) -> sqlite3.Row | None:
+        return self.c.execute(
             "SELECT cid,owner FROM published_alias WHERE service=? AND db=? AND name=?",
             (self.s, db, alias),
         ).fetchone()
+
+    def alias_available(self, db: str, name: str, cid: str, alias: str) -> bool:
+        prior = self.alias_claim(db, alias)
         return prior is None or (prior["cid"] == cid and prior["owner"] == name)
+
+    def release_aliases(self, db: str, name: str, cid: str, aliases: set[str]) -> None:
+        """Retire only verified removals. Leave the full-inventory event baseline intact."""
+        self.c.executemany(
+            "DELETE FROM published_alias WHERE service=? AND db=? AND owner=? AND cid=? AND name=?",
+            [(self.s, db, name, cid, alias) for alias in aliases],
+        )
 
     def reserve_aliases(self, db: str, name: str, cid: str, aliases: list[str]) -> None:
         """Fence a claim before a sink or HTTP write can make it externally visible."""
