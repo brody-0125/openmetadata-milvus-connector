@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from .catalog import Catalog, fqn, previous
 from .contracts import Bundle, Create, Metadata, Records, VerifiedRecords
-from .discovery import extract
+from .discovery import extract, names
 from .errors import IncompleteMetadata
 from .governance import enrich, lineage, tag_labels
 from .reader import Reader
@@ -172,6 +172,60 @@ class Publisher:
             except Exception as exc:
                 self._failed(name, exc)
 
+    def _release_transfers(self, pool: ThreadPoolExecutor | None) -> None:
+        """Break circular waits without publishing an incoming alias first."""
+        deferred = self.claims.deferred
+        outgoing: dict[str, set[str]] = {}
+        participants: set[str] = set()
+        for target, (cid, incoming) in deferred.items():
+            for alias in incoming:
+                prior = self.journal.alias_claim(self.db, alias)
+                if not prior or (prior["owner"] == target and prior["cid"] == cid):
+                    continue
+                owner = prior["owner"]
+                if owner not in deferred or deferred[owner][0] != prior["cid"]:
+                    # The ordinary reservation check must still block this transfer.
+                    return
+                outgoing.setdefault(owner, set()).add(alias)
+                participants.update((owner, target))
+        if not outgoing:
+            return
+
+        # Recheck participants before the first removal. Keep only identities in memory.
+        for name in sorted(participants):
+            current = pool.submit(self._prepare, name).result() if pool else self._prepare(name)
+            if current.bundle.partial:
+                raise IncompleteMetadata("UNCONFIRMED_ALIAS", "aliases")
+            self.claims.defer(name, current, confirm=True)
+            if name in outgoing:
+                # A missing alias list is not evidence of a previously committed removal.
+                names(current.before.get("aliases"))
+            row = self.journal.row(self.db, name)
+            if row is None and name not in outgoing:
+                continue  # A new destination has no checkpoint yet.
+            if (
+                not row
+                or not current.old
+                or row["tid"] != current.old["id"]
+                or row["cid"] != deferred[name][0]
+            ):
+                raise IncompleteMetadata("ALIAS_OWNER_UNVERIFIED", "aliases")
+
+        for name, removed in outgoing.items():
+            cid = deferred[name][0]
+            # A previous attempt may have committed remotely but lost its acknowledgement.
+            old = self.catalog.read(fqn(self.o.service, self.db, "default", name))
+            before = previous(old, self.o.instance, self.db, name)
+            row = self.journal.row(self.db, name)
+            if not old or not row or row["tid"] != old["id"] or before["id"] != cid:
+                raise IncompleteMetadata("ALIAS_OWNER_UNVERIFIED", "aliases")
+            aliases = names(before.get("aliases"))
+            kept = [alias for alias in aliases if alias not in removed]
+            if kept != aliases:
+                staged = {**before, "aliases": kept}
+                consume(self.catalog.write(self.o.service, staged, old), self.catalog.create)
+            self.journal.release_aliases(self.db, name, cid, removed)
+
     def records(self, selected: list[str]) -> Records:
         with self.connections, ExitStack() as sessions, ExitStack() as workers:
             pool = (
@@ -192,5 +246,7 @@ class Publisher:
                 for name in deferred:
                     self._failed(name, IncompleteMetadata("UNCONFIRMED_ALIAS", "aliases"))
                 return
+            if deferred and not self.o.filtered:
+                self._release_transfers(pool)
             for start in range(0, len(deferred), self.workers):
                 yield from self._batch(deferred[start : start + self.workers], pool, confirm=True)

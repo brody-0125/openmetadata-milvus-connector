@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reconcile alias swaps and longer rotations during a full sync. Verify removals before publishing new owners so retries can converge without duplicate claims.
 - Reject malformed field paths in catalog searches instead of attributing an index or function to the wrong vector field.
 - Reject empty or whitespace-only values for `search` text filters before contacting the catalog. Omit a filter to leave it unrestricted.
 - Reject unsupported `milvusDefinition` versions during sync and recovery instead of treating JSON `true` or `1.0` as integer `1`.

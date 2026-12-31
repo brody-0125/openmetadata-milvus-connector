@@ -82,6 +82,14 @@ A transfer waits for verified removal on the former owner or a matching, approve
 soft-delete tombstone. Include the old collection in a clean run to retire a stale
 reservation. A filtered or missing owner alone cannot release it.
 
+When collections exchange aliases, each can be waiting for the other to
+release a name. A complete, unfiltered database pass rechecks the participants,
+removes the outgoing claims from their catalog records and verifies each
+removal before publishing the new assignments. Readers may briefly see an
+unassigned alias. The transfer is not atomic across tables. If a write or its
+readback fails, rerun the full sync with the same journal. The last complete
+inventory remains the baseline for retarget events until the run succeeds.
+
 With deletion enabled, recovery verifies the pending operation after service
 validation and before publication. Recovery never repeats DELETE. A recovery run
 cannot approve a second deletion, and a new absence streak must follow.
