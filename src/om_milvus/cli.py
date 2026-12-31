@@ -17,7 +17,7 @@ from .config import Options
 from .contracts import Metadata
 from .engine import Engine
 from .errors import CatalogError, ConfigurationError, Problem
-from .model import compact, matching
+from .model import VECTORS, compact, matching, walk
 from .search_window import unique_tables
 from .transport import HTTP
 
@@ -100,6 +100,32 @@ def load(path: Path) -> tuple[Options, dict]:
         raise ConfigurationError("CONFIGURATION_UNREADABLE") from None
 
 
+def _validate_search_paths(definition: Metadata) -> None:
+    """Check one stored definition before tuple conversion can alias strings with nested paths."""
+
+    def check(path: object) -> None:
+        if (
+            not isinstance(path, list)
+            or not path
+            or not all(isinstance(part, str) and part.strip() for part in path)
+        ):
+            raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
+
+    for field in walk(definition["fields"]):
+        if field["type"] in VECTORS:
+            check(field.get("path"))
+    for index in definition.get("indexes", []):
+        check(index.get("path"))
+    for function in definition.get("functions", []):
+        if function["resolved"]:
+            for role in ("inputs", "outputs"):
+                paths = function.get(role)
+                if not isinstance(paths, list):
+                    raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
+                for path in paths:
+                    check(path)
+
+
 def execute(args: argparse.Namespace) -> dict:
     o, cfg = load(args.config)
     if args.command == "check":
@@ -164,6 +190,7 @@ def execute(args: argparse.Namespace) -> dict:
                 raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
             if d.get("instance") != o.instance:
                 continue
+            _validate_search_paths(d)
             for v in matching(
                 d,
                 dimension=args.dimension,
