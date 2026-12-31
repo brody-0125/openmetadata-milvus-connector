@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject unsupported `milvusDefinition` versions during sync and recovery instead of treating JSON `true` or `1.0` as integer `1`.
 - Defer OpenMetadata catalog reads when HTTP 503 includes an active `Retry-After` delay or date.
 - Reject duplicate member names in JSON-encoded filter options before opening a connection.
 

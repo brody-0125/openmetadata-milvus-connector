@@ -362,6 +362,15 @@ def extension_ops(old: Metadata, desired: Metadata) -> list[Metadata]:
     ]
 
 
+def supported_format(definition: object) -> bool:
+    """The JSON version must be integer 1, not true or 1.0."""
+    return (
+        isinstance(definition, dict)
+        and type(definition.get("format")) is int
+        and definition["format"] == 1
+    )
+
+
 def previous(
     old: Metadata | None, instance: str, db: str, name: str, *, allow_deleted: bool = False
 ) -> Metadata:
@@ -371,12 +380,9 @@ def previous(
         raise CatalogError("SOFT_DELETED", "ownership")
     try:
         prev = json.loads(old["extension"][DEFINITION])
-        if (prev["format"], prev["instance"], prev["database"], prev["collection"]) != (
-            1,
-            instance,
-            db,
-            name,
-        ):
+        if not supported_format(prev):
+            raise ValueError
+        if (prev["instance"], prev["database"], prev["collection"]) != (instance, db, name):
             raise ValueError
         if (
             not isinstance(prev.get("fields"), list)

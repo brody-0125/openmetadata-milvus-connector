@@ -4,12 +4,47 @@ from types import SimpleNamespace
 
 import pytest
 
-from om_milvus.catalog import Catalog
+from om_milvus.catalog import DEFINITION, Catalog, previous
 from om_milvus.engine import Engine
+from om_milvus.errors import CatalogError
+from om_milvus.model import compact
 from om_milvus.state import exclusive
 from om_milvus.transport import decode_response
 
 from .fakes import Connection, dense, field
+
+
+@pytest.mark.parametrize(
+    "version, valid",
+    [(1, True), (True, False), (1.0, False), ("1", False), (99, False), (False, False), (None, False)],
+)
+def test_sync_and_recovery_require_integer_format(options, api, directory, version, valid):
+    def run():
+        return Engine(options, Catalog(api), factory=directory.factory).run()
+
+    first = run()
+    assert first["status"] == "SUCCESS"
+    stored = compact({**api.definition(), "format": version})
+    api.table()["extension"][DEFINITION] = stored
+    api.calls.clear()
+
+    result = run()
+    with exclusive(options.statePath) as conn:
+        checkpoint = conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()[0]
+    assert not api.writes
+    assert api.table()["extension"][DEFINITION] == stored
+    # Recovery reads only the extension of a soft-deleted table.
+    row = {"deleted": True, "extension": {DEFINITION: stored}}
+    if valid:
+        assert result["status"] == "SUCCESS" and checkpoint == result["runId"]
+        assert (
+            previous(row, options.instance, "default", "fabric", allow_deleted=True) == api.definition()
+        )
+    else:
+        assert result["status"] == "FAILED" and checkpoint == first["runId"]
+        assert result["issues"][0]["code"] == "UNMANAGED_TABLE"
+        with pytest.raises(CatalogError, match="ownership/UNMANAGED_TABLE"):
+            previous(row, options.instance, "default", "fabric", allow_deleted=True)
 
 
 @pytest.mark.parametrize(

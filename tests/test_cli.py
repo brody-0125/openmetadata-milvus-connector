@@ -91,6 +91,10 @@ def _vector_definition(instance, version=1):
         "",
         _vector_definition("placeholder", 99),
         _vector_definition("placeholder", True),
+        _vector_definition("placeholder", 1.0),
+        _vector_definition("placeholder", "1"),
+        _vector_definition("placeholder", False),
+        _vector_definition("placeholder", None),
     ],
 )
 def test_search_rejects_invalid_definition_without_partial_output(
