@@ -109,6 +109,9 @@ def execute(args: argparse.Namespace) -> dict:
             raise ConfigurationError("INVALID_SEARCH_WINDOW")
         if args.dimension is not None and args.dimension < 1:
             raise ConfigurationError("INVALID_SEARCH_DIMENSION")
+        filters = (args.vector_type, args.metric, args.algorithm, args.function)
+        if any(value is not None and not value.strip() for value in filters):
+            raise ConfigurationError("INVALID_SEARCH_FILTER")
     if not cfg.get("url"):
         raise ConfigurationError("MISSING_CATALOG_URL")
     transport = HTTP(
