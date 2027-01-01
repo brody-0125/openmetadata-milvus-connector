@@ -166,3 +166,52 @@ def test_recovery_not_blocked_by_unrelated_source_failure(removal, directory, ap
     directory.before = lambda *_: None
     assert not run(tid)["events"]
     assert sum(m == "DELETE" for m, _ in api.writes) == 1
+
+
+@pytest.mark.parametrize("batch,retry_at", [(1, 1), (2, 1), (2, 2)])
+def test_retried_tombstone_resets_other_absences(options, directory, api, batch, retry_at):
+    opts = replace(options, visibilityKey="principal", markDeletedTables=True, maxDeletesPerRun=2)
+    source = directory.databases["default"]
+    source["keeper"] = collection("keeper", 921)
+    source["later"] = collection("later", 922)
+    earlier = ["fabric"]
+    if batch == 2:
+        source["second"] = collection("second", 923)
+        earlier.append("second")
+
+    def run(approved=()):
+        return Engine(
+            opts, Catalog(api, attempts=1), factory=directory.factory, approved=approved
+        ).run()
+
+    assert run()["status"] == "SUCCESS"
+    reviewed = [api.table(name)["id"] for name in earlier]
+    later = api.table("later")["id"]
+    for name in earlier:
+        del source[name]
+    assert run()["deletion"]["candidates"] == 0
+    del source["later"]  # Its first absence coincides with a retried readback.
+
+    retried = False
+
+    def unavailable_once(method, path, data):
+        nonlocal retried
+        if not retried and method == "GET" and path.startswith(f"/tables/{reviewed[retry_at - 1]}?"):
+            retried = True
+            raise CatalogError("HTTP_503", retryable=True)
+
+    api.before = unavailable_once
+    result = run(reviewed)
+    assert result["catalogRetries"] == 1
+    assert result["deletion"]["reason"] == "UNSTABLE_READS"
+    assert result["deletion"]["deleted"] == retry_at
+    assert result["events"] == {"SOFT_DELETED": retry_at}
+    with exclusive(opts.statePath) as conn:
+        assert not conn.execute("SELECT 1 FROM pending_delete").fetchone()
+        assert not conn.execute("SELECT 1 FROM asset WHERE missing <> 0").fetchone()
+
+    assert run()["deletion"]["candidates"] == 0
+    remaining = [*reviewed[retry_at:], later]
+    assert run(remaining)["deletion"]["deleted"] == len(remaining)
+    deletes = [path.split("?")[0] for method, path in api.writes if method == "DELETE"]
+    assert sorted(deletes) == sorted(f"/tables/{tid}" for tid in [*reviewed, later])

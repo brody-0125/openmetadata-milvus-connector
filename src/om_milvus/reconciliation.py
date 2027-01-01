@@ -162,4 +162,7 @@ class Reconciler:
                 raise IncompleteMetadata("DELETE_READBACK", "deletion")
             journal.soft_deleted(target)
             out["deleted"] += 1
+        # A retry on the last tombstone has no next iteration to hold the batch.
+        if self.unstable():
+            return self._hold("UNSTABLE_READS")
         out["reason"] = "VERIFIED"
