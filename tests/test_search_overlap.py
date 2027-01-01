@@ -138,3 +138,47 @@ def test_search_validates_table_scope_before_lookahead(
                 "samples.default.default.a" if offset == 0 else "samples.default.default.c"
             ]
             assert page["nextOffset"] == (1 if offset == 0 else None)
+
+
+@pytest.mark.parametrize("limit", ["1", "10"])
+@pytest.mark.parametrize("position", [0, 1])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"fullyQualifiedName": None},
+        {"fullyQualifiedName": 42},
+        {"fullyQualifiedName": ""},
+        {"fullyQualifiedName": " \t"},
+        {"service": [], "fullyQualifiedName": "samples.other"},
+        {"service": {"name": 42}, "fullyQualifiedName": "samples.other"},
+    ],
+)
+def test_search_checks_database_names_before_the_first_table_request(
+    limit, position, fields, monkeypatch, config_path, capsys
+):
+    owner = {"name": "samples"}
+    databases = [{"service": owner, "fullyQualifiedName": "samples.default"}]
+    databases.insert(position, {"service": owner, **fields})
+    calls = []
+
+    class Pages:
+        closed = False
+
+        def request(self, method, path, data=None):
+            calls.append((method, urlsplit(path).path))
+            if path.startswith("/databases"):
+                return {"data": databases}
+            return {"data": [row("a"), row("b")]}
+
+        def close(self):
+            self.closed = True
+
+    api = Pages()
+    monkeypatch.setattr(cli, "HTTP", lambda *args, **kwargs: api)
+    rc = cli.main([*config_path, "search", "--limit", limit])
+    result = capsys.readouterr()
+    assert rc == 2 and not result.out
+    assert json.loads(result.err) == {"error": "INVALID_PAGE", "stage": "catalog"}
+    assert calls == [("GET", "/databases")]
+    assert api.closed
