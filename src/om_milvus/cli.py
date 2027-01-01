@@ -100,8 +100,8 @@ def load(path: Path) -> tuple[Options, dict]:
         raise ConfigurationError("CONFIGURATION_UNREADABLE") from None
 
 
-def _validate_search_paths(definition: Metadata) -> None:
-    """Check one stored definition before tuple conversion can alias strings with nested paths."""
+def _validate_search_fields(definition: Metadata) -> None:
+    """Validate field metadata and paths before matching can return a partial result."""
 
     def check(path: object) -> None:
         if (
@@ -114,6 +114,9 @@ def _validate_search_paths(definition: Metadata) -> None:
     for field in walk(definition["fields"]):
         if field["type"] in VECTORS:
             check(field.get("path"))
+            # In Python, True == 1. A JSON flag is not a vector dimension.
+            if isinstance(field.get("dimension"), bool):
+                raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
     for index in definition.get("indexes", []):
         check(index.get("path"))
     for function in definition.get("functions", []):
@@ -192,7 +195,7 @@ def execute(args: argparse.Namespace) -> dict:
                 raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
             if d.get("instance") != o.instance:
                 continue
-            _validate_search_paths(d)
+            _validate_search_fields(d)
             for v in matching(
                 d,
                 dimension=args.dimension,
