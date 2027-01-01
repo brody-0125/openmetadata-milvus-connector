@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Skip tables with a null service or fully qualified name during catalog search, just as for omitted fields. Report invalid scope types before returning results from that page.
+
 - Reset absence counts for remaining tables when the last catalog soft delete needs a readback retry. Keep the verified deletion count and require fresh clean scans for the other tables.
 
 - Verify the table description sent during creation before recording a successful sync. Missing or changed text now triggers a readback error without overwriting catalog edits.
