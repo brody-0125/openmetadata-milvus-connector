@@ -117,6 +117,8 @@ def _validate_search_paths(definition: Metadata) -> None:
     for index in definition.get("indexes", []):
         check(index.get("path"))
     for function in definition.get("functions", []):
+        if not isinstance(function, dict) or not isinstance(function.get("resolved"), bool):
+            raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
         if function["resolved"]:
             for role in ("inputs", "outputs"):
                 paths = function.get(role)

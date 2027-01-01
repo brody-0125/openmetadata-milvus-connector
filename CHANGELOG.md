@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Catalog search rejects missing and non-Boolean function resolution flags before returning matches. A stored string such as `"false"` no longer binds an unresolved function to a vector field.
 - Report `INVALID_PAGE` before requesting tables if an active database in the selected service has a missing, blank or non-string fully qualified name. Skip databases with a null service, as for an omitted service.
 - Skip tables with a null service or fully qualified name during catalog search, just as for omitted fields. Report invalid scope types before returning results from that page.
 
