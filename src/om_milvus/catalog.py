@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any
 from urllib.parse import quote
 
-from .config import service_name
+from .config import service_name, unique_json_members
 from .contracts import SOURCE_CLASS, CatalogTransport, Create, Metadata, Records, VerifiedRecords
 from .errors import CatalogError, IncompleteMetadata, Problem
 from .errors import http_error as http_error
@@ -414,7 +414,7 @@ def previous(
     if old.get("deleted") and not allow_deleted:
         raise CatalogError("SOFT_DELETED", "ownership")
     try:
-        prev = json.loads(old["extension"][DEFINITION])
+        prev = json.loads(old["extension"][DEFINITION], object_pairs_hook=unique_json_members)
         if not supported_format(prev):
             raise ValueError
         if (prev["instance"], prev["database"], prev["collection"]) != (instance, db, name):

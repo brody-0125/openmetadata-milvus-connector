@@ -49,6 +49,49 @@ def test_sync_and_recovery_require_integer_format(options, api, directory, versi
 
 
 @pytest.mark.parametrize(
+    ("field", "pair"),
+    [
+        ('"format":1', '"format":2,"format":1'),
+        ('"format":1', '"format":1,"format":2'),
+        ('"dimension":1536', r'"dimension":1024,"dimen\u0073ion":1536'),
+        ('"dimension":1536', '"dimension":1536,"dimension":1536'),
+    ],
+)
+def test_duplicate_definition_preserves_checkpoint_until_corrected(
+    options, api, directory, field, pair
+):
+    def run():
+        return Engine(options, Catalog(api), factory=directory.factory).run()
+
+    first = run()
+    assert first["status"] == "SUCCESS"
+    ext = api.table()["extension"]
+    original = ext[DEFINITION]
+    assert original.count(field) == 1
+    ext[DEFINITION] = damaged = original.replace(field, pair)
+    api.calls.clear()
+
+    failed = run()
+    assert failed["status"] == "FAILED"
+    assert failed["issues"][0]["code"] == "UNMANAGED_TABLE"
+    assert not api.writes
+    assert api.table()["extension"][DEFINITION] == damaged
+    with exclusive(options.statePath) as conn:
+        assert conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()[0] == first["runId"]
+
+    tombstone = {"deleted": True, "extension": {DEFINITION: damaged}}
+    with pytest.raises(CatalogError, match="ownership/UNMANAGED_TABLE"):
+        previous(tombstone, options.instance, "default", "fabric", allow_deleted=True)
+
+    ext[DEFINITION] = original
+    retry = run()
+    assert retry["status"] == "SUCCESS"
+    assert not api.writes
+    with exclusive(options.statePath) as conn:
+        assert conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()[0] == retry["runId"]
+
+
+@pytest.mark.parametrize(
     "lost", ["description", "tags", "owners", "displayName", "extension", "table_tags", None]
 )
 def test_preserved_annotations_checked_before_checkpoint(options, api, directory, raw, lost):

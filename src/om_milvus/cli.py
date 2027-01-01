@@ -13,7 +13,7 @@ import yaml
 from yaml.nodes import MappingNode
 
 from .catalog import DEFINITION, Catalog, supported_format
-from .config import Options
+from .config import Options, unique_json_members
 from .contracts import Metadata
 from .engine import Engine
 from .errors import CatalogError, ConfigurationError, Problem
@@ -181,7 +181,7 @@ def execute(args: argparse.Namespace) -> dict:
             if definition is None:
                 continue
             try:
-                d = json.loads(definition)
+                d = json.loads(definition, object_pairs_hook=unique_json_members)
             except (ValueError, TypeError, RecursionError):
                 raise CatalogError("INVALID_SEARCH_DEFINITION", "search") from None
             if (
