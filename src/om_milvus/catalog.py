@@ -343,9 +343,10 @@ class Catalog:
     def scan(self, service: str) -> Iterator[Metadata]:
         """OpenMetadata 2.0.5 does not scope /tables by service. Page per database."""
         service_name(service)
-        for db in self._pages("/databases?limit=100&service=" + quote(fqn(service), safe="")):
-            if db.get("deleted") or db.get("service", {}).get("name") != service:
-                continue
+        for db in self._pages(
+            "/databases?limit=100&service=" + quote(fqn(service), safe=""),
+            include=partial(_routable_database, service=service),
+        ):
             key = db["fullyQualifiedName"]
             yield from self._pages(
                 "/tables?limit=100&fields=extension&database=" + quote(key, safe=""),
@@ -353,16 +354,29 @@ class Catalog:
             )
 
 
-def _in_database(table: Metadata, service: str, database: str) -> bool:
-    owner = table.get("service")
-    if table.get("deleted") or owner is None:
+def _in_service(entity: Metadata, service: str) -> bool:
+    owner = entity.get("service")
+    if entity.get("deleted") or owner is None:
         return False
     if not isinstance(owner, dict):
         raise CatalogError("INVALID_PAGE")
     name = owner.get("name")
     if name is not None and not isinstance(name, str):
         raise CatalogError("INVALID_PAGE")
-    if name != service:
+    return name == service
+
+
+def _routable_database(db: Metadata, service: str) -> bool:
+    if not _in_service(db, service):
+        return False
+    key = db.get("fullyQualifiedName")
+    if not isinstance(key, str) or not key.strip():
+        raise CatalogError("INVALID_PAGE")
+    return True
+
+
+def _in_database(table: Metadata, service: str, database: str) -> bool:
+    if not _in_service(table, service):
         return False
     key = table.get("fullyQualifiedName")
     if key is None:

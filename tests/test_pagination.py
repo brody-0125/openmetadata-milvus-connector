@@ -93,3 +93,31 @@ def test_empty_catalog_page_returns_no_results():
             return {"data": [], "paging": {"total": 0}}
 
     assert list(Catalog(Pages()).scan("samples")) == []
+
+
+def test_database_scope_precedes_name_validation_and_preserves_raw_page_counts():
+    key = 'samples."sales.us +/&"'
+    owner = {"name": "samples"}
+    calls = []
+
+    class Pages:
+        def request(self, method, path, data=None):
+            parts = urlsplit(path)
+            assert method == "GET"
+            calls.append(parts.path)
+            if parts.path == "/databases":
+                return {
+                    "data": [
+                        {"service": owner, "deleted": True},
+                        {"name": "unscoped"},
+                        {"service": None},
+                        {"service": {"name": "other"}},
+                        {"service": owner, "fullyQualifiedName": key},
+                    ],
+                    "paging": {"total": 5},
+                }
+            assert parse_qs(parts.query)["database"] == [key]
+            return {"data": [{"service": owner, "fullyQualifiedName": key + ".default.a"}]}
+
+    assert [t["fullyQualifiedName"] for t in Catalog(Pages()).scan("samples")] == [key + ".default.a"]
+    assert calls == ["/databases", "/tables"]
