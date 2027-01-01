@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 
@@ -300,7 +301,9 @@ class Catalog:
             raise IncompleteMetadata("TABLE_READBACK", "catalog")
         return actual
 
-    def _pages(self, base: str) -> Iterator[Metadata]:
+    def _pages(
+        self, base: str, *, include: Callable[[Metadata], bool] | None = None
+    ) -> Iterator[Metadata]:
         seen: set[str] = set()
         received = expected = 0
         path = base
@@ -328,6 +331,9 @@ class Catalog:
             if not after and received < expected:
                 raise CatalogError("INCOMPLETE_PAGE")
             # A limited search can stop mid-page. Validate all rows and continuation before yielding.
+            if include is not None:
+                # Count raw rows for pagination, then check scope across this page before lookahead.
+                rows = [row for row in rows if include(row)]
             yield from rows
             if not after:
                 return
@@ -341,15 +347,29 @@ class Catalog:
             if db.get("deleted") or db.get("service", {}).get("name") != service:
                 continue
             key = db["fullyQualifiedName"]
-            for tbl in self._pages(
-                "/tables?limit=100&fields=extension&database=" + quote(key, safe="")
-            ):
-                if (
-                    not tbl.get("deleted")
-                    and tbl.get("service", {}).get("name") == service
-                    and tbl.get("fullyQualifiedName", "").startswith(key + ".")
-                ):
-                    yield tbl
+            yield from self._pages(
+                "/tables?limit=100&fields=extension&database=" + quote(key, safe=""),
+                include=partial(_in_database, service=service, database=key),
+            )
+
+
+def _in_database(table: Metadata, service: str, database: str) -> bool:
+    owner = table.get("service")
+    if table.get("deleted") or owner is None:
+        return False
+    if not isinstance(owner, dict):
+        raise CatalogError("INVALID_PAGE")
+    name = owner.get("name")
+    if name is not None and not isinstance(name, str):
+        raise CatalogError("INVALID_PAGE")
+    if name != service:
+        return False
+    key = table.get("fullyQualifiedName")
+    if key is None:
+        return False
+    if not isinstance(key, str):
+        raise CatalogError("INVALID_PAGE")
+    return key.startswith(database + ".")
 
 
 def extension_ops(old: Metadata, desired: Metadata) -> list[Metadata]:
