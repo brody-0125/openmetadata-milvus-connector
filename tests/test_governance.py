@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import replace
 
 import pytest
@@ -9,6 +10,7 @@ from om_milvus.catalog import Catalog
 from om_milvus.config import Problem
 from om_milvus.engine import Engine
 from om_milvus.governance import registry
+from om_milvus.publication import consume
 
 
 def declare(options, tmp_path, items):
@@ -32,6 +34,46 @@ def declare(options, tmp_path, items):
 def test_reject_malformed_registry(options, tmp_path, entry):
     with pytest.raises(Problem, match="INVALID_REGISTRY"):
         registry(declare(options, tmp_path, [entry]).registryPath)
+
+
+@pytest.mark.parametrize("workflow", [False, True])
+@pytest.mark.parametrize("duplicate", ["table", "upstream", "escaped", "identical"])
+def test_ambiguous_registry_stops_before_lineage_and_can_retry(
+    options, directory, api, tmp_path, workflow, duplicate
+):
+    first = api.add("tables", "other.db.default.one")
+    api.add("tables", "other.db.default.two")
+    table = '"samples.default.default.fabric"'
+    entry = '{"path":["pattern"],"upstream":"other.db.default.one"}'
+    other = entry.replace(".one", ".two")
+    if duplicate == "table":
+        raw = f"{{{table}:[{entry}],{table}:[{other}]}}"
+    else:
+        key = r"upstr\u0065am" if duplicate == "escaped" else "upstream"
+        value = "one" if duplicate == "identical" else "two"
+        repeated = entry[:-1] + f',"{key}":"other.db.default.{value}"}}'
+        raw = f"{{{table}:[{repeated}]}}"
+    path = tmp_path / "registry.json"
+    o = replace(options, registryPath=str(path), enableLineage=True)
+
+    def sync():
+        catalog = Catalog(api)
+        engine = Engine(o, catalog, factory=directory.factory, workflow=workflow)
+        return consume(engine.stream(), catalog.create) if workflow else engine.run()
+
+    path.write_text(raw, encoding="utf-8")
+    report = sync()
+    assert report["status"] == "FAILED"
+    assert report["issues"][0]["code"] == "INVALID_REGISTRY"
+    assert "other.db.default" not in json.dumps(report)
+    assert not api.calls and not directory.calls
+    with sqlite3.connect(o.statePath) as state:
+        assert state.execute("SELECT count(*) FROM asset").fetchone()[0] == 0
+
+    # Repeated entries in an array are valid and produce a single edge.
+    path.write_text(f"{{{table}:[{entry},{entry}]}}", encoding="utf-8")
+    assert sync()["status"] == "SUCCESS"
+    assert [edge["fromEntity"] for edge in api.edges] == [first["id"]]
 
 
 def test_conflicting_external_dimension_is_not_published(options, directory, api, tmp_path):

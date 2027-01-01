@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from .catalog import Catalog
-from .config import Options
+from .config import Options, unique_json_members
 from .continuity import compatible_paths
 from .contracts import Bundle, Metadata
 from .errors import CatalogError, ConfigurationError, IncompleteMetadata
@@ -24,7 +24,7 @@ def registry(path: str) -> dict[str, list[Metadata]]:
             raw = handle.read(REGISTRY_BYTES + 1)
         if len(raw) > REGISTRY_BYTES:
             raise ConfigurationError("REGISTRY_LIMIT")
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_members)
         if not isinstance(data, dict):
             raise ValueError
         if (
