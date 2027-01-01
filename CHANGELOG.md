@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Catalog search reports `INVALID_PAGE` if a database or table has a non-null `deleted` flag that is not a Boolean. The string `"false"` no longer silently hides results.
 - Catalog search rejects Boolean vector dimensions before returning results. A stored `true` no longer matches `--dimension 1`.
 - Reject duplicate keys in stored `milvusDefinition` JSON before returning search results, updating a table or advancing its checkpoint. Correct the stored definition before retrying.
 - Reject duplicate JSON keys in registry files before reading Milvus or writing lineage. Repeated declarations in an array still produce a single edge.
