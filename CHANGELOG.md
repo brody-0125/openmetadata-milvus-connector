@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reset absence counts for remaining tables when the last catalog soft delete needs a readback retry. Keep the verified deletion count and require fresh clean scans for the other tables.
+
 - Verify the table description sent during creation before recording a successful sync. Missing or changed text now triggers a readback error without overwriting catalog edits.
 
 - Remove stale vector index metadata when a filtered scalar or JSON index reuses the index name on another field.
