@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Catalog search rejects Boolean vector dimensions before returning results. A stored `true` no longer matches `--dimension 1`.
 - Reject duplicate keys in stored `milvusDefinition` JSON before returning search results, updating a table or advancing its checkpoint. Correct the stored definition before retrying.
 - Reject duplicate JSON keys in registry files before reading Milvus or writing lineage. Repeated declarations in an array still produce a single edge.
 - Catalog search rejects missing and non-Boolean function resolution flags before returning matches. A stored string such as `"false"` no longer binds an unresolved function to a vector field.

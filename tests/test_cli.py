@@ -175,6 +175,34 @@ def test_search_rejects_invalid_paths_without_partial_results(
     assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
 
 
+@pytest.mark.parametrize("dimension", [True, False])
+@pytest.mark.parametrize("filters", [[], ["--dimension", "1"]])
+def test_search_rejects_boolean_dimensions_before_matching(
+    options, config, monkeypatch, capsys, dimension, filters
+):
+    first = json.loads(_vector_definition(options.instance))
+    first["fields"][0]["dimension"] = 1
+    child = {"path": ["group", "v"], "type": "FLOAT_VECTOR", "dimension": dimension}
+    second = {
+        "format": 1,
+        "instance": options.instance,
+        "fields": [{"path": ["group"], "type": "ARRAY_OF_STRUCT", "children": [child]}],
+    }
+    _fake_vector_catalog(monkeypatch, [json.dumps(first), json.dumps(second)])
+    args = [*config, "search", "--limit", "1", *filters]
+    assert cli.main(args) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+    second["instance"] = "other"
+    _fake_vector_catalog(monkeypatch, [json.dumps(first), json.dumps(second)])
+    assert cli.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["nextOffset"] is None
+    assert [item["table"] for item in result["matches"]] == ["samples.default.default.table0"]
+
+
 def test_search_checks_the_entire_current_definition_before_returning_a_page(
     options, config, monkeypatch, capsys
 ):
