@@ -182,3 +182,42 @@ def test_search_checks_database_names_before_the_first_table_request(
     assert json.loads(result.err) == {"error": "INVALID_PAGE", "stage": "catalog"}
     assert calls == [("GET", "/databases")]
     assert api.closed
+
+
+@pytest.mark.parametrize("resource", ["databases", "tables"])
+@pytest.mark.parametrize("limit", ["1", "10"])
+@pytest.mark.parametrize("deleted", ["false", 0, [], {}])
+def test_search_rejects_invalid_deleted_flags_before_using_the_page(
+    resource, limit, deleted, monkeypatch, config_path, capsys
+):
+    database = {"service": {"name": "samples"}, "fullyQualifiedName": "samples.default"}
+    calls = []
+
+    class Pages:
+        closed = False
+
+        def request(self, method, path, data=None):
+            endpoint = urlsplit(path).path
+            calls.append((method, endpoint))
+            if endpoint == "/databases":
+                bad = dict(database, fullyQualifiedName="samples.other", deleted=deleted)
+                return {"data": [database, bad] if resource == "databases" else [database]}
+            rows = [row("a"), row("b")]
+            if resource == "tables":
+                rows.append(dict(row("c"), deleted=deleted))
+            return {"data": rows}
+
+        def close(self):
+            self.closed = True
+
+    api = Pages()
+    monkeypatch.setattr(cli, "HTTP", lambda *args, **kwargs: api)
+    rc = cli.main([*config_path, "search", "--limit", limit])
+    result = capsys.readouterr()
+    assert rc == 2 and not result.out
+    assert json.loads(result.err) == {"error": "INVALID_PAGE", "stage": "catalog"}
+    expected = [("GET", "/databases")]
+    if resource == "tables":
+        expected.append(("GET", "/tables"))
+    assert calls == expected
+    assert api.closed

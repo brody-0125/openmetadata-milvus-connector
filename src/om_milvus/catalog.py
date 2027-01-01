@@ -355,8 +355,11 @@ class Catalog:
 
 
 def _in_service(entity: Metadata, service: str) -> bool:
+    deleted = entity.get("deleted")
+    if deleted is not None and not isinstance(deleted, bool):
+        raise CatalogError("INVALID_PAGE")
     owner = entity.get("service")
-    if entity.get("deleted") or owner is None:
+    if deleted or owner is None:
         return False
     if not isinstance(owner, dict):
         raise CatalogError("INVALID_PAGE")
