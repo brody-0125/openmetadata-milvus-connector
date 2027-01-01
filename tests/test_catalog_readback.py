@@ -8,6 +8,7 @@ from om_milvus.catalog import DEFINITION, Catalog, previous
 from om_milvus.engine import Engine
 from om_milvus.errors import CatalogError
 from om_milvus.model import compact
+from om_milvus.publication import consume
 from om_milvus.state import exclusive
 from om_milvus.transport import decode_response
 
@@ -182,3 +183,32 @@ def test_retry_after_does_not_trigger_immediate_catalog_retry():
     with pytest.raises(CatalogError, match="HTTP_429") as err:
         decode_response(resp)
     assert not err.value.retryable
+
+
+@pytest.mark.parametrize("workflow", [False, True])
+@pytest.mark.parametrize("stored", [None, "", "Changed", "Loom index"])
+def test_table_description_checked_on_create(options, api, directory, raw, workflow, stored):
+    raw["description"] = "Loom index"
+    opts = replace(options, includeDescriptions=True)
+
+    def after(method, path, result):
+        if method == "POST" and path == "/tables":
+            assert api.table()["description"] == "Loom index"
+            if stored is None:
+                api.table().pop("description")
+            else:
+                api.table()["description"] = stored
+
+    api.after = after
+    engine = Engine(opts, Catalog(api), factory=directory.factory, workflow=workflow)
+    report = consume(engine.stream(), engine.catalog.create) if workflow else engine.run()
+    with exclusive(opts.statePath) as conn:
+        row = conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()
+    assert api.writes.count(("POST", "/tables")) == 1
+    if stored == "Loom index":
+        assert report["status"] == "SUCCESS"
+        assert row[0] == report["runId"]
+    else:
+        assert report["status"] == "PARTIAL"
+        assert report["issues"][0]["code"] == "TABLE_READBACK"
+        assert row is None

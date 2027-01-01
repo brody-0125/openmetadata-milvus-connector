@@ -263,6 +263,7 @@ class Catalog:
             }
             if definition.get("description"):
                 doc["description"] = definition["description"]
+                preserved["description"] = definition["description"]
             if tags:
                 doc["tags"] = tags
             yield Create("tables", doc)
