@@ -341,3 +341,49 @@ def test_cli_rejects_blank_search_filters_before_catalog_access(filters, monkeyp
     captured = capsys.readouterr()
     assert captured.out == ""
     assert json.loads(captured.err) == {"error": "INVALID_SEARCH_FILTER", "stage": "configuration"}
+
+
+def _function_definition(instance, **flag):
+    definition = json.loads(_vector_definition(instance))
+    definition["functions"] = [
+        {"type": "TEXTEMBEDDING", "inputs": [["text"]], "outputs": [["embedding"]], **flag}
+    ]
+    return json.dumps(definition)
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        {},
+        {"resolved": "false"},
+        {"resolved": ""},
+        {"resolved": 1},
+        {"resolved": 0},
+        {"resolved": None},
+        {"resolved": [False]},
+    ],
+)
+@pytest.mark.parametrize("invalid_first", [True, False])
+def test_search_requires_boolean_function_resolution(
+    flag, invalid_first, options, config, monkeypatch, capsys
+):
+    rows = [_function_definition(options.instance, resolved=True)]
+    rows.insert(0 if invalid_first else 1, _function_definition(options.instance, **flag))
+    _fake_vector_catalog(monkeypatch, rows)
+    assert cli.main([*config, "search", "--function", "TEXTEMBEDDING", "--limit", "1"]) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+
+def test_search_counts_only_resolved_local_bindings(options, config, monkeypatch, capsys):
+    rows = [
+        _function_definition("other", resolved="false"),
+        _function_definition(options.instance, resolved=False),
+        _function_definition(options.instance, resolved=True),
+    ]
+    _fake_vector_catalog(monkeypatch, rows)
+    assert cli.main([*config, "search", "--function", "TEXTEMBEDDING", "--limit", "1"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [m["table"] for m in result["matches"]] == ["samples.default.default.table2"]
+    assert result["nextOffset"] is None
