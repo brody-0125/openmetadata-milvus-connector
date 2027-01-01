@@ -57,7 +57,7 @@ def as_bool(value: Any) -> bool:
     raise ConfigurationError("INVALID_BOOLEAN")
 
 
-def _unique_filter_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_json_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -69,7 +69,7 @@ def _unique_filter_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def parse_filter(value: Any) -> dict[str, list[str]] | None:
     try:
         if isinstance(value, str):
-            value = json.loads(value, object_pairs_hook=_unique_filter_members)
+            value = json.loads(value, object_pairs_hook=unique_json_members)
         if value is None:
             return None
         if not isinstance(value, dict) or set(value) - {"includes", "excludes"}:
