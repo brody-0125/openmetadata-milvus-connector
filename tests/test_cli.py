@@ -99,6 +99,10 @@ def _vector_definition(instance, version=1):
         _vector_definition("placeholder", "1"),
         _vector_definition("placeholder", False),
         _vector_definition("placeholder", None),
+        _vector_definition("placeholder").replace('"format": 1', '"format": 2, "format": 1'),
+        _vector_definition("placeholder").replace('"dimension": 8', '"dimension": 8, "dimension": 4'),
+        _vector_definition("placeholder").replace('"dimension": 8', r'"dimension": 4, "dimen\u0073ion": 8'),
+        _vector_definition("placeholder").replace('"dimension": 8', '"dimension": 8, "dimension": 8'),
     ],
 )
 def test_search_rejects_invalid_definition_without_partial_output(
