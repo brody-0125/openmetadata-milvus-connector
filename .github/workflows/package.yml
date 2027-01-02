@@ -14,14 +14,33 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: package-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
+    outputs:
+      prose: ${{ steps.scope.outputs.prose }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Identify prose-only pull requests
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Missing history or an unrecognized path keeps the full test suite.
+          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
+            ':(exclude,top)README.md' ':(exclude,top)README.ko.md' \
+            ':(exclude,top)CHANGELOG.md' ':(exclude,top)RELEASING.md' \
+            ':(exclude,top,glob)docs/**/*.md'; then
+            echo "prose=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -39,13 +58,16 @@ jobs:
           python -m twine check --strict dist/*
           python .github/scripts/check_sdist.py dist/*.tar.gz
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.prose != 'true'
         with:
+          retention-days: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           name: python-distributions
           path: dist/
           if-no-files-found: error
 
   verify:
     needs: build
+    if: needs.build.outputs.prose != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -84,6 +106,7 @@ jobs:
 
   sdk:
     needs: build
+    if: needs.build.outputs.prose != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
