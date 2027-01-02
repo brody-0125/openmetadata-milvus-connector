@@ -121,6 +121,21 @@ def _references(items: list[Metadata]) -> set[tuple[str, str]]:
     return result
 
 
+def _same_extension_value(actual: object, expected: object) -> bool:
+    """Compare JSON values without treating booleans as the numbers 0 and 1."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _same_extension_value(actual[key], value) for key, value in expected.items()
+        )
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            _same_extension_value(a, e) for a, e in zip(actual, expected, strict=True)
+        )
+    return actual == expected
+
+
 def annotations_preserved(actual: Metadata, expected: Metadata) -> bool:
     for key in ("description", "displayName"):
         if expected.get(key) and expected[key] != actual.get(key):
@@ -131,7 +146,7 @@ def annotations_preserved(actual: Metadata, expected: Metadata) -> bool:
         ):
             return False
     if any(
-        (actual.get("extension") or {}).get(k) != v
+        not _same_extension_value((actual.get("extension") or {}).get(k), v)
         for k, v in (expected.get("extension") or {}).items()
     ):
         return False

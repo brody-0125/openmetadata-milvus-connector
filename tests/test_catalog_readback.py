@@ -134,6 +134,53 @@ def test_preserved_annotations_checked_before_checkpoint(options, api, directory
         assert checkpoint == first["runId"] and not report["deletion"]["deleted"]
 
 
+@pytest.mark.parametrize("location", ["table", "child"])
+@pytest.mark.parametrize(
+    "before, returned, preserved",
+    [
+        (True, 1, False),
+        (0, False, False),
+        ({"flags": [False]}, {"flags": [0.0]}, False),
+        ([{"value": 1}], [{"value": True}], False),
+        ([True, False], [False, True], False),
+        ({"n": 1, "flags": [True]}, {"flags": [True], "n": 1.0}, True),
+    ],
+)
+def test_extension_readback_respects_json_types(
+    options, api, directory, raw, location, before, returned, preserved
+):
+    raw["fields"].append(
+        field("tiles", 301, 22, element_type=201, struct_fields=[dense("patch", 302, 64)])
+    )
+    first = Engine(options, Catalog(api), factory=directory.factory).run()
+    assert first["status"] == "SUCCESS"
+
+    def extension():
+        table = api.table()
+        if location == "table":
+            return table["extension"]
+        tiles = next(column for column in table["columns"] if column["name"] == "tiles")
+        return tiles["children"][0].setdefault("extension", {})
+
+    extension()["reviewed"] = before
+    raw["fields"].append(field("added", 303, 5))
+
+    def after(method, path, result):
+        if method == "PATCH" and path.startswith("/tables/"):
+            extension().update(reviewed=returned, enriched="server")
+
+    api.after = after
+    report = Engine(options, Catalog(api), factory=directory.factory).run()
+    assert extension()["enriched"] == "server"
+    with exclusive(options.statePath) as conn:
+        checkpoint = conn.execute("SELECT run FROM asset WHERE name='fabric'").fetchone()[0]
+    if preserved:
+        assert report["status"] == "SUCCESS" and checkpoint == report["runId"]
+    else:
+        assert report["status"] == "PARTIAL" and report["issues"][0]["code"] == "TABLE_READBACK"
+        assert checkpoint == first["runId"] and not report["deletion"]["deleted"]
+
+
 @pytest.mark.parametrize("kind", ["tables", "databaseSchemas", "databases"])
 @pytest.mark.parametrize("fault", ["no_body", "no_id", "wrong_name"])
 def test_malformed_get_cannot_trigger_creation(options, api, directory, kind, fault):
