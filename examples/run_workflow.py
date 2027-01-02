@@ -9,9 +9,11 @@ from pathlib import Path
 import yaml
 from metadata.workflow.metadata import MetadataWorkflow
 
+from om_milvus._yaml import ConfigLoader
+
 
 def main(path: Path) -> None:
-    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config = yaml.load(path.read_text(encoding="utf-8"), Loader=ConfigLoader)
     sink = config.get("sink") if isinstance(config, dict) else None
     if not isinstance(sink, dict) or sink.get("type") != "metadata-rest":
         raise ValueError("The Milvus example requires sink.type: metadata-rest")
