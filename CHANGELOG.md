@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Catalog search now reports `INVALID_SEARCH_DEFINITION` for malformed field lists and nested children instead of silently skipping fields or returning a generic error.
+
 ## [0.2.2] - 2027-01-02
 
 ### Fixed
