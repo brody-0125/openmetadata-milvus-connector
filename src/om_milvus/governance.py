@@ -127,7 +127,11 @@ def tag_labels(old: Metadata | None, bundle: Bundle, o: Options) -> list[Metadat
     items = [
         t
         for t in ((old or {}).get("tags") or [])
-        if not (t.get("labelType") == "Automated" and t["tagFQN"].startswith("MilvusVector."))
+        if not (
+            t.get("labelType") == "Automated"
+            and t.get("source", "Classification") == "Classification"
+            and t["tagFQN"].startswith("MilvusVector.")
+        )
     ]
     names = {t["tagFQN"] for t in items}
     for k in sorted({f["type"] for f in vectors(bundle.data)}):

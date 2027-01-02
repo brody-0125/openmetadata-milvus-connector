@@ -135,6 +135,41 @@ def test_recompute_owned_tags_without_removing_manual_tags(options, directory, a
     assert len(final) == 5
 
 
+@pytest.mark.parametrize("workflow", [False, True])
+@pytest.mark.parametrize("state", ["Confirmed", "Suggested"])
+def test_vector_tag_refresh_preserves_automated_glossary_terms(
+    options, directory, api, workflow, state
+):
+    def sync(o):
+        catalog = Catalog(api)
+        engine = Engine(o, catalog, factory=directory.factory, workflow=workflow)
+        return consume(engine.stream(), catalog.create) if workflow else engine.run()
+
+    assert sync(options)["status"] == "SUCCESS"
+    term = {
+        "source": "Glossary",
+        "tagFQN": "MilvusVector.Retention",
+        "labelType": "Automated",
+        "state": state,
+    }
+    stale = {**term, "source": "Classification", "tagFQN": "MilvusVector.STALE"}
+    api.table()["tags"] = [term.copy(), stale.copy()]
+    patches = []
+
+    def capture(method, path, data):
+        if method == "PATCH":
+            patches.extend(op["value"] for op in data if op["path"] == "/tags")
+
+    api.before = capture
+    tagged = replace(options, enableAutomaticVectorTags=True)
+    assert sync(tagged)["status"] == "SUCCESS"
+    assert len(patches) == 1
+    assert term in patches[0] and stale not in patches[0]
+    assert term in api.table()["tags"] and stale not in api.table()["tags"]
+    assert sync(tagged)["status"] == "SUCCESS"
+    assert term in api.table()["tags"] and len(patches) == 1
+
+
 def test_lineage_deduplicates_declarations_and_rechecks_all_edges(options, directory, api, tmp_path):
     pipeline = api.add("pipelines", "jobs.embedding")
     for name in ("first", "second"):
