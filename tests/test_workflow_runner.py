@@ -9,6 +9,8 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
+from om_milvus.errors import ConfigurationError
+
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
@@ -87,3 +89,51 @@ def test_checked_in_example_reaches_sdk_unchanged_except_token(runner, monkeypat
     workflow.execute.assert_called_once_with()
     workflow.raise_from_status.assert_called_once_with()
     workflow.stop.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("key", "first", "second"),
+    [
+        ("      tableFilterPattern", "{includes: ['^fabric$']}", "{includes: ['.*']}"),
+        ("    bulk_sink_batch_size", "4", "1"),
+        ("        timeout", '"1"', '"30"'),
+        ("  serviceName", "first", "second"),
+    ],
+)
+@pytest.mark.parametrize("order", ["forward", "reverse", "identical"])
+def test_duplicate_workflow_keys_fail_before_token_or_sdk(
+    runner, monkeypatch, tmp_path, key, first, second, order
+):
+    main, create, _ = runner
+    monkeypatch.delenv("OM_JWT", raising=False)
+    # Insert a second key in the raw document. A dict would discard the earlier value.
+    original = (EXAMPLES / "workflow.yaml").read_text(encoding="utf-8")
+    start = original.index(key + ":")
+    end = original.index("\n", start)
+    if key.strip() == "tableFilterPattern":
+        end = original.index("\n      useFqnForFiltering:", start)
+    if order == "reverse":
+        first, second = second, first
+    elif order == "identical":
+        first = second
+    path = tmp_path / "workflow.yaml"
+    pair = f"{key}: {first}\n{key}: {second}"
+    path.write_text(original[:start] + pair + original[end:], encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="^configuration/DUPLICATE_CONFIGURATION_KEY$"):
+        main(path)
+    create.assert_not_called()
+
+
+def test_workflow_accepts_explicit_override_of_merged_default(runner, monkeypatch, tmp_path):
+    main, create, _ = runner
+    monkeypatch.setenv("OM_JWT", "fixture-token")
+    original = (EXAMPLES / "workflow.yaml").read_text(encoding="utf-8")
+    setting = "    bulk_sink_batch_size: 1"
+    assert setting in original
+    path = tmp_path / "workflow.yaml"
+    path.write_text(
+        original.replace(setting, "    <<: {bulk_sink_batch_size: 4}\n" + setting),
+        encoding="utf-8",
+    )
+    main(path)
+    assert create.call_args.args[0]["sink"]["config"]["bulk_sink_batch_size"] == 1
