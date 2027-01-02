@@ -117,6 +117,50 @@ def test_search_rejects_invalid_definition_without_partial_output(
     assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
 
 
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    "invalid", [{}, "", None, False, 1, [None], [{}], [{"type": []}], [{"type": " "}]]
+)
+def test_search_rejects_invalid_field_trees_before_lookahead(
+    invalid, nested, options, config, monkeypatch, capsys
+):
+    local = json.loads(_vector_definition(options.instance))
+    if nested:
+        local["fields"].extend(
+            [
+                {"path": ["second"], "type": "FLOAT_VECTOR"},
+                {"type": "ARRAY_OF_STRUCT", "path": ["items"], "children": invalid},
+            ]
+        )
+    else:
+        local["fields"] = invalid
+    _fake_vector_catalog(monkeypatch, [json.dumps(local)])
+    assert cli.main([*config, "search", "--limit", "1"]) == 2
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert json.loads(observed.err) == {"error": "INVALID_SEARCH_DEFINITION", "stage": "search"}
+
+
+def test_search_validates_only_visited_local_field_trees(options, config, monkeypatch, capsys):
+    foreign = {"format": 1, "instance": "other", "fields": {}}
+    local = json.loads(_vector_definition(options.instance))
+    local["fields"].extend(
+        [
+            {"type": "INT64", "path": ["id"]},
+            {
+                "type": "STRUCT",
+                "path": ["items"],
+                "children": [{"type": "FLOAT_VECTOR", "path": ["items", "feature"]}],
+            },
+        ]
+    )
+    _fake_vector_catalog(monkeypatch, [json.dumps(foreign), json.dumps(local), "{not visited"])
+    assert cli.main([*config, "search", "--limit", "1"]) == 0
+    page = json.loads(capsys.readouterr().out)
+    assert [item["field"] for item in page["matches"]] == [["embedding"]]
+    assert page["nextOffset"] == 1
+
+
 def test_search_does_not_bind_a_string_index_path_to_a_nested_field(
     options, config, monkeypatch, capsys
 ):

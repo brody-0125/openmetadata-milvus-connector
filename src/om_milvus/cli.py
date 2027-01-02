@@ -87,8 +87,17 @@ def _validate_search_fields(definition: Metadata) -> None:
         ):
             raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
 
-    for field in walk(definition["fields"]):
-        if field["type"] in VECTORS:
+    fields = definition.get("fields")
+    if not isinstance(fields, list):
+        raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
+    for field in walk(fields):
+        # walk yields each parent before descending into its children.
+        if not isinstance(field, dict) or not isinstance(field.get("children", []), list):
+            raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
+        kind = field.get("type")
+        if not isinstance(kind, str) or not kind.strip():
+            raise CatalogError("INVALID_SEARCH_DEFINITION", "search")
+        if kind in VECTORS:
             check(field.get("path"))
             # In Python, True == 1. A JSON flag is not a vector dimension.
             if isinstance(field.get("dimension"), bool):
