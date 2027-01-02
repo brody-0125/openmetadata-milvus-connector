@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from .catalog import Catalog
@@ -14,6 +15,14 @@ from .model import compact, plain_text, safe_atom, vectors
 
 REGISTRY_BYTES = 4 * 1024 * 1024
 REGISTRY_ITEMS = 10_000
+_FQN_PART = r'(?:[^".]+|"[^"]*\.[^"]*")'
+
+
+def _registry_fqn(value: object) -> bool:
+    # Count each quote toward the atom limit without changing the catalog lookup key.
+    if not isinstance(value, str) or not safe_atom(value.replace('"', ".")):
+        return False
+    return '"' not in value or re.fullmatch(rf"{_FQN_PART}(?:\.{_FQN_PART})*", value) is not None
 
 
 def registry(path: str) -> dict[str, list[Metadata]]:
@@ -61,8 +70,11 @@ def registry(path: str) -> dict[str, list[Metadata]]:
                     raise ValueError
                 if "dimension" in r and (type(r["dimension"]) is not int or r["dimension"] <= 0):
                     raise ValueError
-                for k in ("provider", "model", "version", "upstream", "pipeline"):
+                for k in ("provider", "model", "version"):
                     if k in r and not safe_atom(r[k]):
+                        raise ValueError
+                for k in ("upstream", "pipeline"):
+                    if k in r and not _registry_fqn(r[k]):
                         raise ValueError
                 if "model" not in r and "upstream" not in r:
                     raise ValueError

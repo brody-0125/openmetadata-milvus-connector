@@ -29,6 +29,8 @@ def declare(options, tmp_path, items):
         {"path": ["pattern"], "model": "test", "unexpected": "value"},
         {"path": ["pattern"], "version": "one"},
         {"path": ["pattern"], "model": "<invalid>"},
+        {"path": ["pattern"], "model": '"ext.east"'},
+        {"path": ["pattern"], "upstream": '"a.' + "b" * 177 + '"'},
     ],
 )
 def test_reject_malformed_registry(options, tmp_path, entry):
@@ -107,6 +109,40 @@ def test_external_lineage_is_explicit_and_idempotent(options, directory, api, tm
     d = api.definition()["declarations"][0]
     assert d["fieldId"] == "102" and d["origin"] == "registry" and d["model"] == "demo"
     assert api.writes.count(("PUT", "/lineage")) == 1
+
+
+@pytest.mark.parametrize("workflow", [False, True])
+def test_lineage_keeps_quoted_components(options, directory, api, tmp_path, workflow):
+    upstream = '"ext.east".db.src."my.table"'
+    pipeline = 'jobs."build.daily"'
+    source = api.add("tables", upstream)
+    job = api.add("pipelines", pipeline)
+    api.add("tables", upstream.replace('"', ""))
+    api.add("pipelines", pipeline.replace('"', ""))
+    entry = {"path": ["pattern"], "upstream": upstream, "pipeline": pipeline}
+    o = replace(declare(options, tmp_path, [entry]), enableLineage=True)
+    for _ in range(2):
+        catalog = Catalog(api)
+        engine = Engine(o, catalog, factory=directory.factory, workflow=workflow)
+        report = consume(engine.stream(), catalog.create) if workflow else engine.run()
+        assert report["status"] == "SUCCESS"
+    saved = api.definition()["declarations"][0]
+    assert (saved["upstream"], saved["pipeline"]) == (upstream, pipeline)
+    assert api.writes.count(("PUT", "/lineage")) == 1
+    assert len(api.edges) == 1
+    assert api.edges[0]["fromEntity"] == source["id"]
+    assert api.edges[0]["lineageDetails"]["pipeline"]["id"] == job["id"]
+
+
+@pytest.mark.parametrize("key", ["upstream", "pipeline"])
+@pytest.mark.parametrize("name", ['"ext.east', 'e"xt.east".src', '"ext.east"src', '"ext".src', '"a.b"..c'])
+def test_invalid_lineage_quotes_stop_before_io(options, directory, api, tmp_path, key, name):
+    entry = {"path": ["pattern"], "upstream": "other.db.src.data"}
+    entry[key] = name
+    o = replace(declare(options, tmp_path, [entry]), enableLineage=True)
+    report = Engine(o, Catalog(api), factory=directory.factory).run()
+    assert report["issues"][0]["code"] == "INVALID_REGISTRY"
+    assert not api.calls
 
 
 def test_declared_upstream_must_exist(options, directory, api, tmp_path):

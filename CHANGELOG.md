@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Lineage registries now accept quoted names containing dots in `upstream` and `pipeline`. For example, `"ext.east".db.src.data` refers to the service `ext.east`. The connector keeps the quotes during catalog lookup.
 - Sync now reports `TABLE_READBACK` and keeps the previous checkpoint if a preserved table or column extension changes between a Boolean and a number, including inside lists and objects.
 
 ## [0.2.3] - 2027-01-02
