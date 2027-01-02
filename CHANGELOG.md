@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Sync now reports `TABLE_READBACK` and keeps the previous checkpoint if a preserved table or column extension changes between a Boolean and a number, including inside lists and objects.
+
 ## [0.2.3] - 2027-01-02
 
 ### Fixed
