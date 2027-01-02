@@ -13,12 +13,20 @@ Milvus 컬렉션의 필드·인덱스·함수·별칭을 OpenMetadata에 등록�
 | Field | Column |
 | Vector dimension, index, metric | Table → `milvusDefinition` |
 
-## 0.2.0으로 업그레이드
+## PyPI에서 0.2.2 설치 또는 업그레이드
+
+Python 3.11 또는 3.12 가상 환경을 활성화한 뒤 다음 명령을 실행합니다.
 
 ~~~powershell
-python -m pip install --upgrade openmetadata-milvus-connector==0.2.0
+python -m pip install --upgrade openmetadata-milvus-connector==0.2.2
 om-milvus --help
 ~~~
+
+0.2.1에서 업그레이드할 때는 사용하지 않는 검색 필터를 빈 문자열로 넘기지 말고 생략하세요. JSON 필터와 계보 레지스트리, 워크플로 YAML에 중복 키가 없는지 확인하세요. 워커에 [예제 실행 스크립트](examples/run_workflow.py)를 복사해 두었다면 패키지와 함께 스크립트도 교체하세요. 실행 스크립트는 `metadata-rest` 싱크의 `config`에 `enable_async_pipeline: false`와 `bulk_sink_batch_size: 1`을 설정해야 동작합니다.
+
+기존 카탈로그에서 검색이나 동기화가 실패하면 [0.2.2 변경 이력](CHANGELOG.md#022---2027-01-02)과 [문제 해결 가이드](docs/troubleshooting.md)를 확인하세요.
+
+## 0.2.0보다 오래된 버전을 사용하는 경우
 
 워크플로를 다시 시작하기 전에 [파이프라인](examples/workflow.yaml)에 `includeTables: true`와 `includeCustomProperties: true`를 설정하세요. 각 필터는 한 곳에서만 정의합니다. `includeTags: false`로 자동 태그 수집을 끌 수 있습니다. 워커에는 서비스의 소스 클래스와 공용 속성 정의를 읽을 권한이 필요합니다.
 
@@ -27,9 +35,9 @@ om-milvus --help
 - **연결과 진단** — 사설 CA와 상호 TLS 설정을 검증하고 자산별 오류와 경고를 워크플로에 표시합니다. DB별 작업이 끝나면 전용 HTTP 세션을 닫습니다.
 - **대규모 카탈로그** — 삭제 후보 미리보기와 검색 결과 수를 제한합니다. 전체 후보는 `sync --candidate-report review.jsonl`로 내보낼 수 있습니다. 필드별 인덱스와 함수 정보를 묶어 반복 탐색을 줄였습니다.
 
-## 시작하기
+## 저장소에서 CLI 실행하기
 
-Python 3.11 또는 3.12 가상 환경을 활성화한 뒤 저장소 루트에서 실행합니다. 다음은 PowerShell 예제입니다.
+다음은 저장소 루트에서 실행하는 PowerShell 예제입니다. PyPI에서 이미 설치했다면 첫 줄은 건너뛰세요. `pip install .`은 현재 체크아웃한 소스를 설치합니다.
 
 ~~~powershell
 python -m pip install .

@@ -7,35 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The example workflow runner now rejects repeated YAML keys before reading the token or creating a workflow. A later filter no longer silently replaces an earlier one.
-- Preserve automated glossary terms such as `MilvusVector.Retention` when refreshing tags from the `MilvusVector` classification.
-- Catalog search reports `INVALID_PAGE` if a database or table has a non-null `deleted` flag that is not a Boolean. The string `"false"` no longer silently hides results.
-- Catalog search rejects Boolean vector dimensions before returning results. A stored `true` no longer matches `--dimension 1`.
-- Reject duplicate keys in stored `milvusDefinition` JSON before returning search results, updating a table or advancing its checkpoint. Correct the stored definition before retrying.
-- Reject duplicate JSON keys in registry files before reading Milvus or writing lineage. Repeated declarations in an array still produce a single edge.
-- Catalog search rejects missing and non-Boolean function resolution flags before returning matches. A stored string such as `"false"` no longer binds an unresolved function to a vector field.
-- Report `INVALID_PAGE` before requesting tables if an active database in the selected service has a missing, blank or non-string fully qualified name. Skip databases with a null service, as for an omitted service.
-- Skip tables with a null service or fully qualified name during catalog search, just as for omitted fields. Report invalid scope types before returning results from that page.
-
-- Reset absence counts for remaining tables when the last catalog soft delete needs a readback retry. Keep the verified deletion count and require fresh clean scans for the other tables.
-
-- Verify the table description sent during creation before recording a successful sync. Missing or changed text now triggers a readback error without overwriting catalog edits.
-
-- Remove stale vector index metadata when a filtered scalar or JSON index reuses the index name on another field.
-- Reconcile alias swaps and longer rotations during a full sync. Verify removals before publishing new owners so retries can converge without duplicate claims.
-- Reject malformed field paths in catalog searches instead of attributing an index or function to the wrong vector field.
-- Reject empty or whitespace-only values for `search` text filters before contacting the catalog. Omit a filter to leave it unrestricted.
-- Reject unsupported `milvusDefinition` versions during sync and recovery instead of treating JSON `true` or `1.0` as integer `1`.
-- Defer OpenMetadata catalog reads when HTTP 503 includes an active `Retry-After` delay or date.
-- Reject duplicate member names in JSON-encoded filter options before opening a connection.
-
-## [0.2.2] - 2026-12-21
+## [0.2.2] - 2027-01-02
 
 ### Fixed
 
-- Reject unsupported sink settings in the OpenMetadata example runner before starting ingestion.
+- Full sync now removes and verifies old alias assignments before publishing new owners. Alias swaps and longer rotations no longer leave duplicate owners on retry.
+- Sync no longer retains a stale vector index when a filtered scalar or JSON index reuses its name on another field. Refreshing automatic vector tags preserves glossary terms such as `MilvusVector.Retention`.
+- Sync verifies the description of a newly created table before saving its checkpoint. A mismatch raises a readback error instead of overwriting catalog edits.
+- If the final soft delete needs a readback retry, the connector keeps the verified deletion count but resets absence counts for the remaining tables. Those tables require fresh clean scans.
+- Catalog search reports `INVALID_PAGE` for malformed scope types, non-null deletion flags that are not Boolean, or an active database in the selected service without a nonblank string `fullyQualifiedName`. It skips rows with a null service and tables with a null fully qualified name.
+- Search rejects malformed field paths, Boolean vector dimensions and missing or non-Boolean function resolution flags. A stored `true` no longer matches `--dimension 1`.
+- Search and sync reject duplicate keys in stored `milvusDefinition` JSON. Sync and recovery no longer accept `true` or `1.0` in place of `"format": 1`.
+- The CLI rejects blank search filters and repeated keys in JSON filter options before connecting. The lineage registry reader rejects duplicate JSON keys but still merges repeated declarations in arrays.
+- The example workflow runner rejects duplicate YAML keys and unsupported sink settings before it reads the token or starts ingestion.
+- The standalone connector defers catalog reads to a later run when HTTP 503 includes an active `Retry-After` delay or date.
 
 ## [0.2.1] - 2026-12-19
 
